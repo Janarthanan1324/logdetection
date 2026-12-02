@@ -985,6 +985,23 @@
     }
   }
 
+  let streamInitialized = false;
+  let serverlessPollTimer = null;
+
+  function ensureLiveTransport(data) {
+    if (streamInitialized) return;
+    streamInitialized = true;
+    if (data && data.deployment_mode === "serverless") {
+      if (sse) {
+        try { sse.close(); } catch (_e) {}
+        sse = null;
+      }
+      serverlessPollTimer = setInterval(refreshSnapshot, 15000);
+    } else {
+      connectSSE();
+    }
+  }
+
   async function refreshSnapshot() {
     if (inFlight) {
       queuedRefresh = true;
@@ -996,6 +1013,7 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       renderAll(data);
+      ensureLiveTransport(data);
     } catch (err) {
       const badge = document.getElementById("feed-status-badge");
       badge.textContent = "Disconnected";
@@ -1243,5 +1261,4 @@
   loadInitialUrlParams();
   bindEvents();
   refreshSnapshot();
-  connectSSE();
 })();

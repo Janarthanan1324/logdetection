@@ -9,10 +9,10 @@
   },
   "test_2_live_rate_rotation_and_restart": {
     "status": "PASSED",
-    "duration_seconds": 20.08,
-    "achieved_rate_events_per_hour": 31736.9,
-    "generated_records_total": 184,
-    "processed_valid_events": 177,
+    "duration_seconds": 20.0,
+    "achieved_rate_events_per_hour": 32036.9,
+    "generated_records_total": 185,
+    "processed_valid_events": 178,
     "invalid_entries": 2,
     "duplicates_skipped": 5,
     "pending_records": 0,
@@ -32,16 +32,16 @@
     "incidents_created": 3,
     "remaining_backlog_bytes": 0,
     "reconciled": true,
-    "drain_seconds": 0.7142,
-    "burst_throughput_events_per_sec": 14002.6
+    "drain_seconds": 0.3708,
+    "burst_throughput_events_per_sec": 26967.8
   },
   "test_4_detection_delay": {
     "status": "PASSED",
     "trials": 20,
     "pct_under_1s": 100.0,
-    "p95_seconds": 0.0401,
-    "min_seconds": 0.0275,
-    "max_seconds": 0.0532
+    "p95_seconds": 0.0409,
+    "min_seconds": 0.0236,
+    "max_seconds": 0.0415
   },
   "test_5_browser_ui_and_latency": {
     "status": "PASSED",
@@ -53,16 +53,16 @@
       "scroll_and_open_incident_preserved": "PASSED (scroll 650 -> 650)",
       "xss_log_as_data_safe": "PASSED",
       "file_location_source_dest_filters": "PASSED",
-      "live_feed_start_stop": "PASSED (+7 events)",
+      "live_feed_start_stop": "PASSED (+6 events)",
       "offline_plotly_svg_count": 12
     },
     "browser_timing_trials": 20,
     "collection_to_detection_pct_under_1s": 100.0,
-    "collection_to_detection_p95_s": 0.0468,
+    "collection_to_detection_p95_s": 0.0502,
     "detection_to_browser_pct_under_1s": 100.0,
-    "detection_to_browser_p95_s": 0.1713,
+    "detection_to_browser_p95_s": 0.1373,
     "end_to_end_pct_under_1s": 100.0,
-    "end_to_end_p95_s": 0.2031
+    "end_to_end_p95_s": 0.1774
   },
   "confidential_app_deployment": {
     "status": "UNVERIFIED",

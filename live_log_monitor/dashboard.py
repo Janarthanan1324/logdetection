@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import plotly
 import uvicorn
 from starlette.applications import Starlette
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
@@ -127,6 +129,10 @@ def _resolve_time_bounds(
     return start_ep, end_ep, bucket
 
 
+def _is_serverless() -> bool:
+    return bool(os.environ.get("VERCEL"))
+
+
 def _compute_feed_status(
     health: dict[str, Any],
     sources: list[dict[str, Any]],
@@ -149,6 +155,21 @@ def _compute_feed_status(
         for s in sources
         if str(s.get("status", "")).lower() == "reading"
     ]
+
+    if _is_serverless():
+        return {
+            "state": "live",
+            "label": "Preview (Serverless)",
+            "detail": (
+                "Stateless Vercel preview seeded with the 100-event synthetic fixture "
+                "(background collector daemon requires a persistent host)"
+            ),
+            "heartbeat_age_seconds": round(hb_age, 2) if hb_age is not None else None,
+            "unavailable_sources": unavailable_sources,
+            "reading_sources": reading_sources,
+            "pending_records": pending,
+            "backlog_bytes": backlog,
+        }
 
     if raw_status == "stopped" or hb is None or (hb_age is not None and hb_age > config.freshness_delayed_seconds):
         feed_state = "disconnected"
@@ -408,6 +429,7 @@ def build_snapshot_payload(
 
     return {
         "app_name": config.app_name,
+        "deployment_mode": "serverless" if _is_serverless() else "persistent",
         "timezone": tz_name,
         "available_timezones": sorted({"UTC", config.timezone_display, "Asia/Kolkata", "America/New_York", "Europe/London"}),
         "base_path": config.dashboard_base_path,
@@ -560,6 +582,11 @@ def create_app(config: AppConfig | None = None) -> Starlette:
                 conn.close()
 
         async def event_gen():
+            if _is_serverless():
+                cur_ver = await asyncio.to_thread(_read_ver)
+                msg = json.dumps({"data_version": cur_ver[0], "events": cur_ver[1], "incidents": cur_ver[2]})
+                yield f"retry: 15000\nevent: update\ndata: {msg}\n\n"
+                return
             last_ver: tuple[Any, ...] | None = None
             last_ping = 0.0
             while True:
@@ -603,7 +630,9 @@ def create_app(config: AppConfig | None = None) -> Starlette:
     if prefix:
         routes.append(Route(prefix, redirect_prefix, methods=["GET"]))
 
-    return Starlette(debug=False, routes=routes)
+    app = Starlette(debug=False, routes=routes)
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
+    return app
 
 
 def run_dashboard(config: AppConfig | None = None) -> None:

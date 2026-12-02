@@ -442,3 +442,34 @@ def test_dashboard_api_filters_heatmap_rules_pagination_xss_and_states(tmp_path:
     cu.close()
     cu_snap = TestClient(create_app(cfg_unav)).get("/api/snapshot?time_range=Last+15+minutes").json()
     assert cu_snap["empty_state"]["kind"] == "source_unavailable"
+
+
+def test_vercel_serverless_entrypoint_and_gzip(tmp_path: Path, monkeypatch) -> None:
+    import importlib
+
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("LLM_VERCEL_TMP_DIR", str(tmp_path / "vercel_tmp"))
+    monkeypatch.delenv("LLM_DB_PATH", raising=False)
+    monkeypatch.delenv("LLM_LOG_DIR", raising=False)
+
+    import app as vercel_entry
+
+    importlib.reload(vercel_entry)
+    client = TestClient(vercel_entry.app)
+
+    assert client.get("/").status_code == 200
+    snap = client.get("/api/snapshot?time_range=Last+15+minutes").json()
+    assert snap["deployment_mode"] == "serverless"
+    assert snap["feed_status"]["label"] == "Preview (Serverless)"
+    assert snap["overview"]["summary"]["checked_events"] == 100
+    assert snap["overview"]["summary"]["suspicious_incidents"] == 1
+
+    # GZip compression keeps plotly.min.js well below Vercel's 4.5MB response cap
+    js_res = client.get("/static/plotly.min.js", headers={"Accept-Encoding": "gzip"})
+    assert js_res.status_code == 200
+    assert js_res.headers.get("content-encoding") == "gzip"
+
+    # SSE stream returns cleanly in serverless mode instead of timing out
+    sse_res = client.get("/api/stream")
+    assert sse_res.status_code == 200
+    assert "event: update" in sse_res.text
