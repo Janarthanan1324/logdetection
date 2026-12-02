@@ -1,0 +1,104 @@
+{
+  "app_name": "Live Log Monitor (Production Candidate Example)",
+  "log_dir": "C:/ProgramData/OwnerApp/logs/live",
+  "db_path": "D:/hrdd/data/monitor.db",
+  "file_glob": "*.jsonl",
+  "timezone_display": "UTC",
+  "sources": [
+    {
+      "source_id": "app-live-jsonl",
+      "name": "Owner App Append-Only JSONL Logs",
+      "connector_type": "json_directory",
+      "input_mode": "jsonl",
+      "path": "C:/ProgramData/OwnerApp/logs/live",
+      "file_glob": "*.jsonl",
+      "enabled": true
+    },
+    {
+      "source_id": "app-batch-json-arrays",
+      "name": "Owner App Completed JSON Array Exports",
+      "connector_type": "json_directory",
+      "input_mode": "json_array",
+      "path": "C:/ProgramData/OwnerApp/logs/batches",
+      "file_glob": "*.json",
+      "partial_grace_seconds": 2.0,
+      "max_file_bytes": 33554432,
+      "enabled": true
+    },
+    {
+      "source_id": "app-approved-api-feed",
+      "name": "Owner App Approved Log Feed API (Pending Contract)",
+      "connector_type": "api_feed",
+      "input_mode": "api_feed",
+      "enabled": false,
+      "feed_contract": {
+        "endpoint_url": "https://app.internal.example.invalid/api/v1/security-events",
+        "auth_type": "bearer_token_env",
+        "token_env_var": "OWNER_APP_FEED_TOKEN",
+        "required_scope": "security_logs:read",
+        "cursor_param": "after_cursor",
+        "page_size": 500
+      }
+    }
+  ],
+  "collector": {
+    "poll_interval_seconds": 0.08,
+    "read_chunk_bytes": 65536,
+    "header_fingerprint_bytes": 256
+  },
+  "dashboard": {
+    "host": "127.0.0.1",
+    "port": 8501,
+    "refresh_interval_seconds": 0.1,
+    "files_per_page": 15,
+    "incidents_per_page": 25,
+    "freshness_live_seconds": 3.0,
+    "freshness_delayed_seconds": 12.0,
+    "base_path": "/security-dashboard",
+    "trusted_proxy_headers": true
+  },
+  "demo_source": {
+    "host": "127.0.0.1",
+    "port": 8502,
+    "dashboard_url": "https://app.internal.example.invalid/security-dashboard/",
+    "dashboard_window_name": "live_log_monitor_dashboard",
+    "live_events_per_second": 4.0
+  },
+  "field_mapping": {
+    "event_id": "event_id",
+    "timestamp": "timestamp",
+    "source_ip": "source_ip",
+    "source_location": "source_location",
+    "destination": "destination_service",
+    "action": "action",
+    "outcome": "outcome",
+    "latitude": "latitude",
+    "longitude": "longitude"
+  },
+  "rules": [
+    {
+      "rule_id": "repeated_access_denial",
+      "name": "Repeated Access Denials",
+      "version": "1.0.0",
+      "description": "Flags 5 or more denied access events from the same source IP to the same destination within 30 seconds.",
+      "match_outcomes": ["denied", "deny", "forbidden", "unauthorized", "rejected"],
+      "threshold": 5,
+      "window_seconds": 30,
+      "severity": "High",
+      "group_by": ["source_ip", "destination"],
+      "enabled": true
+    },
+    {
+      "rule_id": "burst_access_denial_critical",
+      "name": "High-Volume Access Denials",
+      "version": "1.0.0",
+      "description": "Escalates to Critical when 15 or more access denials occur from the same source to the same destination within 60 seconds.",
+      "match_outcomes": ["denied", "deny", "forbidden", "unauthorized", "rejected"],
+      "threshold": 15,
+      "window_seconds": 60,
+      "severity": "Critical",
+      "group_by": ["source_ip", "destination"],
+      "enabled": false
+    }
+  ]
+}

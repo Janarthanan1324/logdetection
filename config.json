@@ -1,0 +1,67 @@
+{
+  "app_name": "Live Log Monitor",
+  "log_dir": "data/logs",
+  "db_path": "data/monitor.db",
+  "file_glob": "*.jsonl",
+  "input_mode": "jsonl",
+  "timezone_display": "UTC",
+  "sources": [
+    {
+      "source_id": "default-jsonl",
+      "name": "Local Synthetic JSONL Directory",
+      "connector_type": "json_directory",
+      "input_mode": "jsonl",
+      "path": "data/logs",
+      "file_glob": "*.jsonl",
+      "enabled": true
+    }
+  ],
+  "collector": {
+    "poll_interval_seconds": 0.08,
+    "read_chunk_bytes": 65536,
+    "header_fingerprint_bytes": 256
+  },
+  "dashboard": {
+    "host": "127.0.0.1",
+    "port": 8501,
+    "refresh_interval_seconds": 0.1,
+    "files_per_page": 15,
+    "incidents_per_page": 20,
+    "freshness_live_seconds": 3.0,
+    "freshness_delayed_seconds": 12.0,
+    "base_path": "",
+    "trusted_proxy_headers": false
+  },
+  "demo_source": {
+    "host": "127.0.0.1",
+    "port": 8502,
+    "dashboard_url": "http://127.0.0.1:8501",
+    "dashboard_window_name": "live_log_monitor_dashboard",
+    "live_events_per_second": 4.0
+  },
+  "field_mapping": {
+    "event_id": "event_id",
+    "timestamp": "timestamp",
+    "source_ip": "source_ip",
+    "source_location": "source_location",
+    "destination": "destination_service",
+    "action": "action",
+    "outcome": "outcome",
+    "latitude": "latitude",
+    "longitude": "longitude"
+  },
+  "rules": [
+    {
+      "rule_id": "repeated_access_denial",
+      "name": "Repeated Access Denials",
+      "version": "1.0.0",
+      "description": "Flags repeated denied access requests from the same source against the same destination service within a short time window.",
+      "match_outcomes": ["denied", "deny", "forbidden", "unauthorized", "rejected"],
+      "threshold": 5,
+      "window_seconds": 30,
+      "severity": "High",
+      "group_by": ["source_ip", "destination"],
+      "enabled": true
+    }
+  ]
+}

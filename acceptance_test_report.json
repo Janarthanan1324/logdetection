@@ -1,0 +1,71 @@
+{
+  "test_1_fresh_demo_and_control": {
+    "status": "PASSED",
+    "demo_100_valid_events": 100,
+    "demo_100_incidents": 1,
+    "demo_100_evidence_count": 5,
+    "control_4_valid_events": 100,
+    "control_4_incidents": 0
+  },
+  "test_2_live_rate_rotation_and_restart": {
+    "status": "PASSED",
+    "duration_seconds": 20.08,
+    "achieved_rate_events_per_hour": 31736.9,
+    "generated_records_total": 184,
+    "processed_valid_events": 177,
+    "invalid_entries": 2,
+    "duplicates_skipped": 5,
+    "pending_records": 0,
+    "remaining_backlog_bytes": 0,
+    "reconciled": true,
+    "rotated_rename": true,
+    "rotated_truncate": true,
+    "events_written_while_stopped_and_recovered": 10
+  },
+  "test_3_burst_10000": {
+    "status": "PASSED",
+    "generated_records_total": 10015,
+    "processed_valid_events": 10000,
+    "invalid_entries": 5,
+    "duplicates_skipped": 10,
+    "pending_records": 0,
+    "incidents_created": 3,
+    "remaining_backlog_bytes": 0,
+    "reconciled": true,
+    "drain_seconds": 0.7142,
+    "burst_throughput_events_per_sec": 14002.6
+  },
+  "test_4_detection_delay": {
+    "status": "PASSED",
+    "trials": 20,
+    "pct_under_1s": 100.0,
+    "p95_seconds": 0.0401,
+    "min_seconds": 0.0275,
+    "max_seconds": 0.0532
+  },
+  "test_5_browser_ui_and_latency": {
+    "status": "PASSED",
+    "ui_checks": {
+      "demo_controls_no_login": "PASSED",
+      "named_dashboard_tab_reuse": "PASSED",
+      "100_event_3_sections_render": "PASSED",
+      "incident_detail_accuracy_fields": "PASSED",
+      "scroll_and_open_incident_preserved": "PASSED (scroll 650 -> 650)",
+      "xss_log_as_data_safe": "PASSED",
+      "file_location_source_dest_filters": "PASSED",
+      "live_feed_start_stop": "PASSED (+7 events)",
+      "offline_plotly_svg_count": 12
+    },
+    "browser_timing_trials": 20,
+    "collection_to_detection_pct_under_1s": 100.0,
+    "collection_to_detection_p95_s": 0.0468,
+    "detection_to_browser_pct_under_1s": 100.0,
+    "detection_to_browser_p95_s": 0.1713,
+    "end_to_end_pct_under_1s": 100.0,
+    "end_to_end_p95_s": 0.2031
+  },
+  "confidential_app_deployment": {
+    "status": "UNVERIFIED",
+    "reason": "Confidential target application interface/directory not yet supplied or approved by application owner; all tests ran against local synthetic fixtures."
+  }
+}

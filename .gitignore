@@ -1,0 +1,23 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python cache & bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Runtime state & logs (generated locally at runtime)
+data/
+*.db
+*.db-shm
+*.db-wal
+*.log
+
+# Local IDE / assistant / environment files
+.knox/
+.env
+.env.*
+!.env.example

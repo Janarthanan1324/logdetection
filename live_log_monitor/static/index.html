@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Live Log Monitor — Security Analytics Dashboard</title>
+  <link rel="stylesheet" href="static/app.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Log Files Sidebar">
+      <div class="sidebar-header">
+        <div class="brand-title" id="brand-title">Live Log Monitor</div>
+        <div class="brand-subtitle">Read-Only Monitoring Layer</div>
+      </div>
+
+      <div class="sidebar-card">
+        <div class="sidebar-card-title">Collector Quick Status</div>
+        <div class="sidebar-health-row">
+          <span class="muted">Feed State</span>
+          <span id="sidebar-feed-badge" class="status-pill status-delayed">Connecting</span>
+        </div>
+        <div class="sidebar-mini-grid">
+          <div class="mini-stat">
+            <span class="mini-label">Processed</span>
+            <span id="sb-global-events" class="mini-value">0</span>
+          </div>
+          <div class="mini-stat">
+            <span class="mini-label">Incidents</span>
+            <span id="sb-global-incidents" class="mini-value">0</span>
+          </div>
+          <div class="mini-stat">
+            <span class="mini-label">Invalid</span>
+            <span id="sb-global-malformed" class="mini-value">0</span>
+          </div>
+          <div class="mini-stat">
+            <span class="mini-label">Duplicates</span>
+            <span id="sb-global-duplicates" class="mini-value">0</span>
+          </div>
+        </div>
+        <div class="sidebar-meta" id="sb-collector-meta">Waiting for collector telemetry...</div>
+      </div>
+
+      <div class="sidebar-files-section">
+        <div class="sidebar-section-header">
+          <h2>Log Files</h2>
+          <span class="muted small" id="sb-files-count">0 files</span>
+        </div>
+
+        <input
+          type="search"
+          id="file-search-input"
+          class="input-control"
+          placeholder="Search file name..."
+          aria-label="Search file name"
+        />
+
+        <label class="field-label" for="file-sort-select">Sort files by</label>
+        <select id="file-sort-select" class="input-control" aria-label="Sort files by">
+          <option value="most_incidents">Most incidents</option>
+          <option value="most_events">Event volume</option>
+          <option value="most_recent">Most recent activity</option>
+        </select>
+
+        <button type="button" id="btn-all-files" class="file-btn file-btn-active">
+          All files (0 events · 0 incidents)
+        </button>
+
+        <div id="file-pagination" class="pagination-row hidden">
+          <button type="button" id="file-prev-btn" class="btn btn-secondary btn-sm">Prev</button>
+          <span id="file-page-label" class="small muted">Page 1/1</span>
+          <button type="button" id="file-next-btn" class="btn btn-secondary btn-sm">Next</button>
+        </div>
+
+        <div id="file-list" class="file-list" role="list"></div>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="top-header">
+        <div class="header-left">
+          <h1 id="page-title">Security Analytics &amp; Incident Monitor</h1>
+          <div class="header-meta">
+            <span id="feed-status-badge" class="status-pill status-delayed">Connecting...</span>
+            <span id="feed-status-detail" class="muted small">Connecting to live SSE stream</span>
+            <span id="auth-user-pill" class="chip hidden"></span>
+          </div>
+        </div>
+
+        <div class="header-right">
+          <nav class="section-nav" aria-label="Dashboard sections">
+            <a href="#overview" class="nav-link">Overview</a>
+            <a href="#investigation" class="nav-link">Incident Investigation</a>
+            <a href="#collector-health" class="nav-link">Collector Health</a>
+          </nav>
+          <div class="tz-box">
+            <label class="small muted" for="tz-select">Timezone</label>
+            <select id="tz-select" class="input-control input-sm" aria-label="Display timezone">
+              <option value="UTC">UTC</option>
+            </select>
+          </div>
+        </div>
+      </header>
+
+      <section class="filter-bar card" aria-label="Unified Filters">
+        <div class="filter-grid">
+          <div class="filter-field">
+            <label for="filter-time-range">Time range</label>
+            <select id="filter-time-range" class="input-control">
+              <option value="Last 5 minutes">Last 5 minutes</option>
+              <option value="Last 15 minutes" selected>Last 15 minutes</option>
+              <option value="Last hour">Last hour</option>
+              <option value="Last 24 hours">Last 24 hours</option>
+              <option value="All time">All time</option>
+              <option value="Custom range">Custom range</option>
+            </select>
+          </div>
+
+          <div class="filter-field">
+            <label for="filter-location">Location</label>
+            <input
+              type="search"
+              id="filter-location"
+              class="input-control"
+              placeholder="Search city or region..."
+            />
+          </div>
+
+          <div class="filter-field filter-checkbox-wrap">
+            <label class="checkbox-label">
+              <input type="checkbox" id="filter-unknown-only" />
+              <span>Unknown location</span>
+            </label>
+          </div>
+
+          <div class="filter-field">
+            <label for="filter-source">Source (IP / Connector)</label>
+            <input
+              type="search"
+              id="filter-source"
+              list="source-suggestions"
+              class="input-control"
+              placeholder="Any source IP or ID..."
+            />
+            <datalist id="source-suggestions"></datalist>
+          </div>
+
+          <div class="filter-field">
+            <label for="filter-destination">Destination service</label>
+            <input
+              type="search"
+              id="filter-destination"
+              list="dest-suggestions"
+              class="input-control"
+              placeholder="Any destination service..."
+            />
+            <datalist id="dest-suggestions"></datalist>
+          </div>
+
+          <div class="filter-field">
+            <label>Rule</label>
+            <details class="multi-picker" id="rule-picker">
+              <summary class="input-control picker-summary" id="rule-picker-summary">All rules</summary>
+              <div class="picker-menu" id="rule-picker-menu"></div>
+            </details>
+          </div>
+
+          <div class="filter-field">
+            <label>Severity</label>
+            <details class="multi-picker" id="severity-picker">
+              <summary class="input-control picker-summary" id="severity-picker-summary">All severities</summary>
+              <div class="picker-menu" id="severity-picker-menu"></div>
+            </details>
+          </div>
+
+          <div class="filter-field filter-actions">
+            <button type="button" id="btn-clear-filters" class="btn btn-secondary">Clear filters</button>
+          </div>
+        </div>
+
+        <div id="custom-time-row" class="custom-time-row hidden">
+          <div class="filter-field">
+            <label for="custom-start">Custom start (<span class="active-tz-label">UTC</span>)</label>
+            <input type="datetime-local" step="1" id="custom-start" class="input-control" />
+          </div>
+          <div class="filter-field">
+            <label for="custom-end">Custom end (<span class="active-tz-label">UTC</span>)</label>
+            <input type="datetime-local" step="1" id="custom-end" class="input-control" />
+          </div>
+          <div class="filter-field filter-actions">
+            <button type="button" id="btn-apply-custom-time" class="btn btn-primary">Apply custom range</button>
+          </div>
+        </div>
+
+        <div class="scope-strip" id="scope-strip">
+          <span><strong>Active Scope:</strong> <code id="scope-file-label">All files</code></span>
+          <span><strong>Window:</strong> <code id="scope-window-label">Last 15 minutes</code></span>
+          <span><strong>Display Timezone:</strong> <code id="scope-tz-label">UTC</code></span>
+        </div>
+      </section>
+
+      <div id="state-banner" class="state-banner hidden" role="status">
+        <div class="state-banner-body">
+          <strong id="state-banner-title"></strong>
+          <span id="state-banner-message"></span>
+        </div>
+        <div class="state-banner-actions">
+          <button type="button" id="banner-clear-filters" class="btn btn-secondary btn-sm">Clear filters</button>
+          <button type="button" id="banner-all-files" class="btn btn-secondary btn-sm hidden">Show All files</button>
+        </div>
+      </div>
+
+      <!-- SECTION 1: OVERVIEW -->
+      <section id="overview" class="dashboard-section" aria-labelledby="heading-overview">
+        <div class="section-heading-row">
+          <h2 id="heading-overview">1. Overview</h2>
+          <span class="muted small">All metrics and visualizations reflect the unified filter scope above.</span>
+        </div>
+
+        <div class="kpi-grid">
+          <article class="kpi-card">
+            <div class="kpi-label">Checked Events</div>
+            <div class="kpi-value" id="kpi-checked-events">0</div>
+            <div class="kpi-sub" id="kpi-events-sub">0 file(s) with events</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Flagged Incidents</div>
+            <div class="kpi-value kpi-alert" id="kpi-incidents">0</div>
+            <div class="kpi-sub">Rule-threshold matches</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Affected Files</div>
+            <div class="kpi-value" id="kpi-affected-files">0</div>
+            <div class="kpi-sub">Files containing incident evidence</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Data Freshness</div>
+            <div class="kpi-value kpi-time" id="kpi-freshness">Never</div>
+            <div class="kpi-sub" id="kpi-freshness-tz">Timezone: UTC</div>
+          </article>
+        </div>
+
+        <div class="card chart-card">
+          <div class="card-header">
+            <h3>Activity Over Time (Checked Events vs Flagged Incidents)</h3>
+            <span class="small muted" id="timeline-bucket-note">Time-bucketed counts</span>
+          </div>
+          <div id="chart-timeline" class="plotly-container"></div>
+          <div id="chart-timeline-empty" class="empty-chart hidden">No events or incidents in the selected time range and filters.</div>
+        </div>
+
+        <div class="two-col-grid">
+          <div class="card chart-card">
+            <div class="card-header">
+              <h3>File-by-Time Incident Heatmap</h3>
+              <span class="small muted">Flagged incidents per evidence file over time</span>
+            </div>
+            <div id="chart-heatmap" class="plotly-container"></div>
+            <div id="chart-heatmap-empty" class="empty-chart hidden">No flagged incidents match the active scope to display on the file-by-time heatmap.</div>
+          </div>
+
+          <div class="card chart-card">
+            <div class="card-header">
+              <h3>Triggered Detection Rules (Ranked)</h3>
+              <span class="small muted">Ranked by flagged incident count</span>
+            </div>
+            <div id="chart-rules" class="plotly-container"></div>
+            <div id="chart-rules-empty" class="empty-chart hidden">No rules triggered in the active scope.</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Source Locations, Destinations &amp; Evidence Files</h3>
+              <p class="small muted no-margin">
+                Map displays only records with explicit supported coordinates (never inferred from IP addresses).
+                Missing or unmapped locations always appear in the searchable table as <code>Unknown</code>.
+              </p>
+            </div>
+          </div>
+
+          <div class="location-layout">
+            <div id="map-panel" class="map-panel">
+              <div id="chart-map" class="plotly-container-tall"></div>
+              <div id="chart-map-empty" class="empty-chart hidden">
+                Map omitted — no records in the active scope carry supported coordinates. See the location table including Unknown entries.
+              </div>
+            </div>
+
+            <div class="table-panel">
+              <div class="table-toolbar">
+                <input
+                  type="search"
+                  id="location-table-search"
+                  class="input-control"
+                  placeholder="Search location table (city, Unknown, destination, file)..."
+                  aria-label="Search location table"
+                />
+                <span class="small muted" id="location-table-count">0 rows</span>
+              </div>
+              <div class="table-scroll">
+                <table class="data-table" id="location-table">
+                  <thead>
+                    <tr>
+                      <th>Source Location</th>
+                      <th>Destination Service</th>
+                      <th>Evidence File Path</th>
+                      <th class="num">Events</th>
+                      <th class="num">Denials</th>
+                      <th class="num">Incidents</th>
+                      <th class="num">Source IPs</th>
+                    </tr>
+                  </thead>
+                  <tbody id="location-table-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 2: INCIDENT INVESTIGATION -->
+      <section id="investigation" class="dashboard-section" aria-labelledby="heading-investigation">
+        <div class="section-heading-row">
+          <h2 id="heading-investigation">2. Incident Investigation</h2>
+          <span class="muted small">Chronological evidence, exact rule &amp; threshold, and distinct source/destination/file fields.</span>
+        </div>
+
+        <div id="incident-detail-panel" class="card detail-card hidden" aria-live="polite">
+          <div class="detail-header">
+            <div>
+              <h3 id="detail-title">Incident Evidence Detail</h3>
+              <div class="small muted" id="detail-rule-ref"></div>
+            </div>
+            <button type="button" id="btn-close-detail" class="btn btn-secondary">Close detail</button>
+          </div>
+
+          <div class="detail-meta-grid">
+            <div class="meta-box">
+              <span class="meta-label">Rule &amp; Version</span>
+              <span class="meta-value" id="detail-rule"></span>
+            </div>
+            <div class="meta-box">
+              <span class="meta-label">Threshold / Window</span>
+              <span class="meta-value" id="detail-threshold"></span>
+            </div>
+            <div class="meta-box">
+              <span class="meta-label">Observed Count</span>
+              <span class="meta-value" id="detail-observed"></span>
+            </div>
+            <div class="meta-box">
+              <span class="meta-label">Severity</span>
+              <span class="meta-value" id="detail-severity"></span>
+            </div>
+            <div class="meta-box">
+              <span class="meta-label">Source IP</span>
+              <code class="meta-value" id="detail-source-ip"></code>
+            </div>
+            <div class="meta-box">
+              <span class="meta-label">Logged Source Location</span>
+              <code class="meta-value" id="detail-source-location"></code>
+            </div>
+            <div class="meta-box">
+              <span class="meta-label">Destination Service</span>
+              <code class="meta-value" id="detail-destination"></code>
+            </div>
+            <div class="meta-box">
+              <span class="meta-label">Evidence File Path(s)</span>
+              <code class="meta-value" id="detail-file-paths"></code>
+            </div>
+            <div class="meta-box">
+              <span class="meta-label">First Seen</span>
+              <span class="meta-value" id="detail-first-seen"></span>
+            </div>
+            <div class="meta-box">
+              <span class="meta-label">Last Seen</span>
+              <span class="meta-value" id="detail-last-seen"></span>
+            </div>
+          </div>
+
+          <div class="accuracy-grid">
+            <div class="accuracy-box">
+              <h4>Observed Facts (Recorded Log Fields)</h4>
+              <p id="detail-observed-facts"></p>
+            </div>
+            <div class="accuracy-box">
+              <h4>Possible Interpretation (Not Conclusive)</h4>
+              <p id="detail-possible-interp"></p>
+            </div>
+            <div class="accuracy-box">
+              <h4>Established Outcome Scope</h4>
+              <p id="detail-outcome-scope"></p>
+              <p class="small muted" id="detail-subsequent-allowed"></p>
+            </div>
+            <div class="accuracy-box">
+              <h4>Unestablished / Unknown Fields</h4>
+              <p><strong>Intent:</strong> <span id="detail-intent"></span></p>
+              <p><strong>Method:</strong> <span id="detail-method"></span></p>
+            </div>
+          </div>
+
+          <div class="table-toolbar">
+            <h4>Chronological Evidence Records</h4>
+            <div id="evidence-pagination" class="pagination-row hidden">
+              <button type="button" id="ev-prev-btn" class="btn btn-secondary btn-sm">Prev</button>
+              <span id="ev-page-label" class="small muted">Page 1/1</span>
+              <button type="button" id="ev-next-btn" class="btn btn-secondary btn-sm">Next</button>
+            </div>
+          </div>
+
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Order</th>
+                  <th>Event ID</th>
+                  <th>Timestamp</th>
+                  <th>Source IP</th>
+                  <th>Logged Location</th>
+                  <th>Destination Service</th>
+                  <th>Action</th>
+                  <th>Outcome</th>
+                  <th>Evidence File Path</th>
+                  <th>Line / Record Index</th>
+                </tr>
+              </thead>
+              <tbody id="detail-evidence-body"></tbody>
+            </table>
+          </div>
+
+          <details class="raw-json-details">
+            <summary>Inspect original log payloads (rendered safely as plain text)</summary>
+            <div id="detail-raw-json-list" class="raw-json-list"></div>
+          </details>
+        </div>
+
+        <div class="card">
+          <div class="investigation-toolbar">
+            <input
+              type="search"
+              id="incident-search-input"
+              class="input-control"
+              placeholder="Search incidents by ID, rule, IP, location, destination service, or file..."
+              aria-label="Search incidents"
+            />
+            <div class="pagination-row">
+              <span class="small muted" id="incident-total-label">0 matching incident(s)</span>
+              <button type="button" id="inc-prev-btn" class="btn btn-secondary btn-sm">Prev</button>
+              <span id="inc-page-label" class="small muted">Page 1/1</span>
+              <button type="button" id="inc-next-btn" class="btn btn-secondary btn-sm">Next</button>
+            </div>
+          </div>
+
+          <div id="incident-list" class="incident-list"></div>
+        </div>
+      </section>
+
+      <!-- SECTION 3: COLLECTOR HEALTH -->
+      <section id="collector-health" class="dashboard-section" aria-labelledby="heading-health">
+        <div class="section-heading-row">
+          <h2 id="heading-health">3. Collector Health &amp; Source Telemetry</h2>
+          <span class="muted small">Global collector pipeline counts, per-source freshness, observed latency, and malformed record audit.</span>
+        </div>
+
+        <div class="kpi-grid health-kpi-grid">
+          <article class="kpi-card">
+            <div class="kpi-label">Processed Records</div>
+            <div class="kpi-value" id="health-processed">0</div>
+            <div class="kpi-sub">Unique valid events normalized and stored</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Pending Records / Backlog</div>
+            <div class="kpi-value" id="health-pending">0</div>
+            <div class="kpi-sub" id="health-backlog-bytes">0 B buffered / incomplete</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Invalid Records</div>
+            <div class="kpi-value" id="health-invalid">0</div>
+            <div class="kpi-sub">Malformed JSON or schema-invalid entries</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Duplicate Records</div>
+            <div class="kpi-value" id="health-duplicates">0</div>
+            <div class="kpi-sub">Replayed event IDs skipped on retry</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Observed Latency</div>
+            <div class="kpi-value" id="health-latency">N/A</div>
+            <div class="kpi-sub" id="health-poll-ms">Last poll: N/A</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Collector Heartbeat</div>
+            <div class="kpi-value kpi-time" id="health-heartbeat">Never</div>
+            <div class="kpi-sub" id="health-pid-status">Status: idle</div>
+          </article>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Configured Input Sources</h3>
+            <span class="small muted">Decoupled read-only connectors with independent freshness and backlog tracking</span>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Source</th>
+                  <th>Mode</th>
+                  <th>Configured Path / Endpoint</th>
+                  <th>Health</th>
+                  <th>Last Successful Read</th>
+                  <th>Data Freshness (Last Event)</th>
+                  <th class="num">Processed</th>
+                  <th class="num">Pending</th>
+                  <th class="num">Invalid</th>
+                  <th class="num">Duplicate</th>
+                  <th class="num">Poll / Ingest Latency</th>
+                </tr>
+              </thead>
+              <tbody id="source-health-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Malformed / Invalid Log Entries (Backend Paginated)</h3>
+            <div class="pagination-row">
+              <span class="small muted" id="malformed-total-label">0 entries</span>
+              <button type="button" id="mal-prev-btn" class="btn btn-secondary btn-sm">Prev</button>
+              <span id="mal-page-label" class="small muted">Page 1/1</span>
+              <button type="button" id="mal-next-btn" class="btn btn-secondary btn-sm">Next</button>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Source</th>
+                  <th>File Path</th>
+                  <th>Line / Index</th>
+                  <th>Error Type</th>
+                  <th>Detail</th>
+                  <th>Detected Time</th>
+                  <th>Raw Text</th>
+                </tr>
+              </thead>
+              <tbody id="malformed-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="static/plotly.min.js"></script>
+  <script src="static/app.js"></script>
+</body>
+</html>
