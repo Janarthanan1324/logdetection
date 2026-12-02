@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -18,9 +20,11 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from live_log_monitor.collector import LogCollector
 from live_log_monitor.config import AppConfig, load_config, validate_timezone_name
 from live_log_monitor.db import (
     DashboardFilter,
+    epoch_to_iso,
     format_timestamp,
     get_activity_timeline,
     get_collector_health,
@@ -40,6 +44,7 @@ from live_log_monitor.db import (
     list_source_health,
     utc_now_epoch,
 )
+from live_log_monitor.demo_source import DemoLogGenerator
 from live_log_monitor.locations import (
     OFFLINE_REGION_OUTLINE_LAT,
     OFFLINE_REGION_OUTLINE_LON,
@@ -159,11 +164,8 @@ def _compute_feed_status(
     if _is_serverless():
         return {
             "state": "live",
-            "label": "Preview (Serverless)",
-            "detail": (
-                "Stateless Vercel preview seeded with the 100-event synthetic fixture "
-                "(background collector daemon requires a persistent host)"
-            ),
+            "label": "Cloud Server Active",
+            "detail": "Serverless engine ready · Supports .jsonl & .json log imports",
             "heartbeat_age_seconds": round(hb_age, 2) if hb_age is not None else None,
             "unavailable_sources": unavailable_sources,
             "reading_sources": reading_sources,
@@ -379,6 +381,12 @@ def build_snapshot_payload(
             else None
         )
         data_ver = get_data_version(conn)
+        all_source_files = [
+            str(r[0])
+            for r in conn.execute(
+                "SELECT DISTINCT file_path FROM file_offsets ORDER BY file_path ASC"
+            ).fetchall()
+        ]
     finally:
         conn.close()
 
@@ -430,6 +438,8 @@ def build_snapshot_payload(
     return {
         "app_name": config.app_name,
         "deployment_mode": "serverless" if _is_serverless() else "persistent",
+        "allow_browser_import": bool(config.allow_browser_import),
+        "all_source_files": all_source_files,
         "timezone": tz_name,
         "available_timezones": sorted({"UTC", config.timezone_display, "Asia/Kolkata", "America/New_York", "Europe/London"}),
         "base_path": config.dashboard_base_path,
@@ -489,6 +499,225 @@ def _extract_proxy_user(request: Request, config: AppConfig) -> str | None:
         if val and val.strip():
             return val.strip()
     return None
+
+
+def _sanitize_import_filename(raw_name: str, mode: str, content: str) -> tuple[str, str]:
+    base = Path(raw_name or "imported-log").name
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]", "_", base).strip("._") or "imported-log"
+    stem = Path(cleaned).stem or "imported-log"
+
+    chosen_mode = str(mode or "auto").strip().lower()
+    if chosen_mode not in ("auto", "jsonl", "json_array"):
+        chosen_mode = "auto"
+
+    if chosen_mode == "auto":
+        if cleaned.lower().endswith(".json") and not cleaned.lower().endswith(".jsonl"):
+            chosen_mode = "json_array"
+        elif content.lstrip().startswith("["):
+            chosen_mode = "json_array"
+        else:
+            chosen_mode = "jsonl"
+
+    ext = ".json" if chosen_mode == "json_array" else ".jsonl"
+    return f"{stem}{ext}", chosen_mode
+
+
+def _resolve_target_dir_for_mode(config: AppConfig, input_mode: str) -> Path:
+    for src in config.effective_sources():
+        if src.enabled and src.connector_type == "json_directory" and src.input_mode == input_mode and src.path:
+            return src.path
+    return config.log_dir
+
+
+def _clear_workspace_logs_and_db(config: AppConfig) -> None:
+    for src in config.effective_sources():
+        if src.connector_type == "json_directory" and src.path and src.path.exists():
+            for pat in ("*.jsonl", "*.json"):
+                for p in src.path.rglob(pat):
+                    if p.is_file():
+                        try:
+                            p.unlink()
+                        except OSError:
+                            pass
+    if config.log_dir.exists():
+        for pat in ("*.jsonl", "*.json"):
+            for p in config.log_dir.rglob(pat):
+                if p.is_file():
+                    try:
+                        p.unlink()
+                    except OSError:
+                        pass
+
+    init_db(config.db_path)
+    conn = get_connection(config.db_path, readonly=False)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        for tbl in (
+            "incident_evidence",
+            "incidents",
+            "events",
+            "malformed_entries",
+            "file_offsets",
+            "source_health",
+        ):
+            conn.execute(f"DELETE FROM {tbl}")
+        now = utc_now_epoch()
+        conn.execute(
+            """
+            UPDATE collector_health
+            SET total_valid_events = 0,
+                total_incidents = 0,
+                total_malformed_entries = 0,
+                total_duplicate_events = 0,
+                pending_records = 0,
+                backlog_bytes = 0,
+                watched_files_count = 0,
+                last_event_at = NULL,
+                last_event_at_iso = NULL,
+                data_version = data_version + 1,
+                last_heartbeat = ?,
+                last_heartbeat_iso = ?
+            WHERE id = 1
+            """,
+            (now, epoch_to_iso(now)),
+        )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
+
+
+def _ingest_browser_import(
+    config: AppConfig,
+    files: list[dict[str, Any]],
+    replace: bool,
+) -> dict[str, Any]:
+    if replace:
+        _clear_workspace_logs_and_db(config)
+
+    conn_chk = get_connection(config.db_path, readonly=True)
+    try:
+        before_ver = get_data_version(conn_chk)
+        health_before = get_collector_health(conn_chk)
+    finally:
+        conn_chk.close()
+
+    hb = health_before.get("last_heartbeat")
+    external_collector_active = (
+        not _is_serverless()
+        and str(health_before.get("status", "")).lower() == "running"
+        and hb is not None
+        and (utc_now_epoch() - float(hb)) <= 2.5
+    )
+
+    imported_meta: list[dict[str, str]] = []
+    written_names: list[str] = []
+    for item in files:
+        raw_name = str(item.get("name") or "imported-log.jsonl")
+        raw_content = str(item.get("content") or "")
+        raw_mode = str(item.get("mode") or "auto")
+        safe_name, resolved_mode = _sanitize_import_filename(raw_name, raw_mode, raw_content)
+
+        target_dir = _resolve_target_dir_for_mode(config, resolved_mode)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target_path = target_dir / safe_name
+
+        payload_text = raw_content
+        if resolved_mode == "jsonl" and payload_text.strip() and not payload_text.endswith("\n"):
+            payload_text += "\n"
+
+        target_path.write_text(payload_text, encoding="utf-8", newline="\n")
+        written_names.append(safe_name)
+        imported_meta.append({"file_path": safe_name, "input_mode": resolved_mode})
+
+    stats: dict[str, Any] = {}
+    if external_collector_active:
+        deadline = time.time() + 0.8
+        while time.time() < deadline:
+            c_poll = get_connection(config.db_path, readonly=True)
+            try:
+                cur_ver = get_data_version(c_poll)
+            finally:
+                c_poll.close()
+            if cur_ver[0] != before_ver[0] and cur_ver[6] == 0:
+                break
+            time.sleep(0.025)
+        c_after = get_connection(config.db_path, readonly=True)
+        try:
+            after_ver = get_data_version(c_after)
+        finally:
+            c_after.close()
+        stats = {
+            "new_valid_events": max(0, int(after_ver[1]) - int(before_ver[1])),
+            "new_incidents": max(0, int(after_ver[2]) - int(before_ver[2])),
+            "new_malformed": max(0, int(after_ver[3]) - int(before_ver[3])),
+            "new_duplicates": max(0, int(after_ver[4]) - int(before_ver[4])),
+        }
+    else:
+        col = LogCollector(config)
+        try:
+            stats = col.poll_once()
+        finally:
+            col.close()
+
+    c_range = get_connection(config.db_path, readonly=True)
+    try:
+        ph = ", ".join("?" for _ in written_names)
+        ts_row = c_range.execute(
+            f"SELECT MIN(event_ts) AS min_ts, MAX(event_ts) AS max_ts, COUNT(*) AS cnt FROM events WHERE file_path IN ({ph})",
+            tuple(written_names),
+        ).fetchone()
+    finally:
+        c_range.close()
+
+    return {
+        "imported_files": imported_meta,
+        "stats": stats,
+        "imported_events_in_db": int(ts_row["cnt"] or 0) if ts_row else 0,
+        "imported_min_ts": ts_row["min_ts"] if ts_row else None,
+        "imported_max_ts": ts_row["max_ts"] if ts_row else None,
+    }
+
+
+def _reset_demo_workspace(config: AppConfig) -> dict[str, Any]:
+    _clear_workspace_logs_and_db(config)
+    gen = DemoLogGenerator(config, seed=20261202)
+    gen_res = gen.run_100_event_demo(denial_count=5)
+
+    conn_chk = get_connection(config.db_path, readonly=True)
+    try:
+        health_before = get_collector_health(conn_chk)
+    finally:
+        conn_chk.close()
+
+    hb = health_before.get("last_heartbeat")
+    external_collector_active = (
+        not _is_serverless()
+        and str(health_before.get("status", "")).lower() == "running"
+        and hb is not None
+        and (utc_now_epoch() - float(hb)) <= 2.5
+    )
+
+    if external_collector_active:
+        deadline = time.time() + 1.0
+        while time.time() < deadline:
+            c_poll = get_connection(config.db_path, readonly=True)
+            try:
+                cnt = int(c_poll.execute("SELECT COUNT(*) FROM events").fetchone()[0])
+            finally:
+                c_poll.close()
+            if cnt >= 100:
+                break
+            time.sleep(0.025)
+    else:
+        col = LogCollector(config)
+        try:
+            col.poll_once()
+        finally:
+            col.close()
+    return gen_res
 
 
 def create_app(config: AppConfig | None = None) -> Starlette:
@@ -613,6 +842,76 @@ def create_app(config: AppConfig | None = None) -> Starlette:
         }
         return StreamingResponse(event_gen(), media_type="text/event-stream", headers=headers)
 
+    async def api_import(request: Request) -> JSONResponse:
+        if not cfg.allow_browser_import:
+            return JSONResponse(
+                {"error": "Browser log import is disabled in this configuration."},
+                status_code=403,
+                headers=_security_headers(),
+            )
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse(
+                {"error": "Invalid JSON request body."},
+                status_code=400,
+                headers=_security_headers(),
+            )
+        files = body.get("files") if isinstance(body, dict) else None
+        if not isinstance(files, list) or not files:
+            return JSONResponse(
+                {"error": "Provide at least one log file in 'files'."},
+                status_code=400,
+                headers=_security_headers(),
+            )
+        if len(files) > 20:
+            return JSONResponse(
+                {"error": "Maximum 20 files per import request."},
+                status_code=400,
+                headers=_security_headers(),
+            )
+        total_bytes = sum(len(str(f.get("content") or "")) for f in files if isinstance(f, dict))
+        if total_bytes > 6 * 1024 * 1024:
+            return JSONResponse(
+                {"error": "Total import payload exceeds 6 MB limit."},
+                status_code=413,
+                headers=_security_headers(),
+            )
+
+        replace = bool(body.get("replace", False))
+        params = body.get("params") if isinstance(body.get("params"), dict) else {}
+        str_params = {str(k): str(v) for k, v in params.items() if v is not None}
+        auth_user = _extract_proxy_user(request, cfg)
+
+        result = await asyncio.to_thread(_ingest_browser_import, cfg, files, replace)
+        snapshot = await asyncio.to_thread(build_snapshot_payload, cfg, str_params, auth_user)
+        return JSONResponse(
+            {"ok": True, **result, "snapshot": snapshot},
+            headers=_security_headers(),
+        )
+
+    async def api_demo_reset(request: Request) -> JSONResponse:
+        if not cfg.allow_browser_import:
+            return JSONResponse(
+                {"error": "Browser demo reset is disabled in this configuration."},
+                status_code=403,
+                headers=_security_headers(),
+            )
+        params: dict[str, str] = {}
+        try:
+            body = await request.json()
+            if isinstance(body, dict) and isinstance(body.get("params"), dict):
+                params = {str(k): str(v) for k, v in body["params"].items() if v is not None}
+        except Exception:
+            pass
+        auth_user = _extract_proxy_user(request, cfg)
+        res = await asyncio.to_thread(_reset_demo_workspace, cfg)
+        snapshot = await asyncio.to_thread(build_snapshot_payload, cfg, params, auth_user)
+        return JSONResponse(
+            {"ok": True, "demo": res, "snapshot": snapshot},
+            headers=_security_headers(),
+        )
+
     from starlette.responses import RedirectResponse
 
     async def redirect_prefix(_request: Request) -> Response:
@@ -626,6 +925,8 @@ def create_app(config: AppConfig | None = None) -> Starlette:
         Route(f"{prefix}/api/snapshot", api_snapshot, methods=["GET"]),
         Route(f"{prefix}/api/incidents/{{incident_id:int}}", api_incident_detail, methods=["GET"]),
         Route(f"{prefix}/api/stream", api_stream, methods=["GET"]),
+        Route(f"{prefix}/api/import", api_import, methods=["POST"]),
+        Route(f"{prefix}/api/demo/reset", api_demo_reset, methods=["POST"]),
     ]
     if prefix:
         routes.append(Route(prefix, redirect_prefix, methods=["GET"]))

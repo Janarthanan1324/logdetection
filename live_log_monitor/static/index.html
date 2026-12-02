@@ -39,6 +39,9 @@
           </div>
         </div>
         <div class="sidebar-meta" id="sb-collector-meta">Waiting for collector telemetry...</div>
+        <button type="button" id="btn-sidebar-import" class="btn btn-primary btn-sm hidden">
+          + Import Log Files (.jsonl / .json)
+        </button>
       </div>
 
       <div class="sidebar-files-section">
@@ -93,6 +96,9 @@
             <a href="#investigation" class="nav-link">Incident Investigation</a>
             <a href="#collector-health" class="nav-link">Collector Health</a>
           </nav>
+          <button type="button" id="btn-toggle-import" class="btn btn-primary btn-sm hidden">
+            + Import Logs
+          </button>
           <div class="tz-box">
             <label class="small muted" for="tz-select">Timezone</label>
             <select id="tz-select" class="input-control input-sm" aria-label="Display timezone">
@@ -101,6 +107,78 @@
           </div>
         </div>
       </header>
+
+      <section id="import-panel" class="card import-panel hidden" aria-label="Import Log Files">
+        <div class="card-header">
+          <div>
+            <h3>Import &amp; Analyze Log Files</h3>
+            <p class="small muted no-margin">
+              Upload append-only JSON Lines (<code>.jsonl</code>) or completed JSON array (<code>.json</code>) files, or paste log records below.
+              Files are parsed through the read-only normalization &amp; versioned rule detection pipeline.
+            </p>
+          </div>
+          <button type="button" id="btn-close-import" class="btn btn-secondary btn-sm">Close</button>
+        </div>
+
+        <div class="import-grid">
+          <div id="import-dropzone" class="import-dropzone">
+            <input
+              type="file"
+              id="import-file-input"
+              multiple
+              accept=".jsonl,.json,.log,.txt,application/json"
+              class="import-file-input"
+              aria-label="Choose JSONL or JSON log files"
+            />
+            <div class="import-drop-title">Drop <code>.jsonl</code> or <code>.json</code> files here, or click to browse</div>
+            <div id="import-selected-label" class="small muted">No files selected yet (supports multiple files up to 6 MB)</div>
+          </div>
+
+          <div class="import-options">
+            <div class="filter-field">
+              <label for="import-mode-select">Input format mode</label>
+              <select id="import-mode-select" class="input-control">
+                <option value="auto" selected>Auto-detect (.jsonl / .json array)</option>
+                <option value="jsonl">Append-only JSON Lines (.jsonl)</option>
+                <option value="json_array">Completed JSON Array (.json)</option>
+              </select>
+            </div>
+
+            <div class="filter-field">
+              <label for="import-paste-name">Optional pasted snippet filename</label>
+              <input
+                type="text"
+                id="import-paste-name"
+                class="input-control"
+                value="pasted-events.jsonl"
+                placeholder="e.g. app-events.jsonl or batch.json"
+              />
+            </div>
+
+            <label class="checkbox-label">
+              <input type="checkbox" id="import-replace-chk" />
+              <span>Replace existing workspace logs before importing</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="filter-field">
+          <label for="import-paste-text">Or paste raw JSONL / JSON array log content</label>
+          <textarea
+            id="import-paste-text"
+            class="input-control import-textarea"
+            rows="3"
+            placeholder='{"event_id":"evt-1","timestamp":"2026-12-02T12:00:00Z","source_ip":"198.51.100.42","destination_service":"auth.example.invalid","action":"login","outcome":"denied"}'
+          ></textarea>
+        </div>
+
+        <div class="import-actions">
+          <button type="button" id="btn-run-import" class="btn btn-primary">Upload &amp; Analyze Logs</button>
+          <button type="button" id="btn-load-sample-array" class="btn btn-secondary">Load Sample JSON Array</button>
+          <button type="button" id="btn-reset-demo" class="btn btn-secondary">Reset to 100-Event Demo</button>
+          <span id="import-status-msg" class="small muted"></span>
+        </div>
+      </section>
 
       <section class="filter-bar card" aria-label="Unified Filters">
         <div class="filter-grid">

@@ -9,8 +9,8 @@
   },
   "test_2_live_rate_rotation_and_restart": {
     "status": "PASSED",
-    "duration_seconds": 20.0,
-    "achieved_rate_events_per_hour": 32036.9,
+    "duration_seconds": 20.01,
+    "achieved_rate_events_per_hour": 32022.6,
     "generated_records_total": 185,
     "processed_valid_events": 178,
     "invalid_entries": 2,
@@ -32,16 +32,16 @@
     "incidents_created": 3,
     "remaining_backlog_bytes": 0,
     "reconciled": true,
-    "drain_seconds": 0.3708,
-    "burst_throughput_events_per_sec": 26967.8
+    "drain_seconds": 0.47,
+    "burst_throughput_events_per_sec": 21276.8
   },
   "test_4_detection_delay": {
     "status": "PASSED",
     "trials": 20,
     "pct_under_1s": 100.0,
-    "p95_seconds": 0.0409,
-    "min_seconds": 0.0236,
-    "max_seconds": 0.0415
+    "p95_seconds": 0.0335,
+    "min_seconds": 0.0212,
+    "max_seconds": 0.0501
   },
   "test_5_browser_ui_and_latency": {
     "status": "PASSED",
@@ -58,11 +58,11 @@
     },
     "browser_timing_trials": 20,
     "collection_to_detection_pct_under_1s": 100.0,
-    "collection_to_detection_p95_s": 0.0502,
+    "collection_to_detection_p95_s": 0.046,
     "detection_to_browser_pct_under_1s": 100.0,
-    "detection_to_browser_p95_s": 0.1373,
+    "detection_to_browser_p95_s": 0.1275,
     "end_to_end_pct_under_1s": 100.0,
-    "end_to_end_p95_s": 0.1774
+    "end_to_end_p95_s": 0.1697
   },
   "confidential_app_deployment": {
     "status": "UNVERIFIED",

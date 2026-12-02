@@ -8,11 +8,21 @@
   "sources": [
     {
       "source_id": "default-jsonl",
-      "name": "Local Synthetic JSONL Directory",
+      "name": "Local JSONL Directory",
       "connector_type": "json_directory",
       "input_mode": "jsonl",
       "path": "data/logs",
       "file_glob": "*.jsonl",
+      "enabled": true
+    },
+    {
+      "source_id": "local-json-arrays",
+      "name": "Local Completed JSON Arrays",
+      "connector_type": "json_directory",
+      "input_mode": "json_array",
+      "path": "data/logs",
+      "file_glob": "*.json",
+      "partial_grace_seconds": 1.5,
       "enabled": true
     }
   ],
@@ -30,7 +40,8 @@
     "freshness_live_seconds": 3.0,
     "freshness_delayed_seconds": 12.0,
     "base_path": "",
-    "trusted_proxy_headers": false
+    "trusted_proxy_headers": false,
+    "allow_browser_import": true
   },
   "demo_source": {
     "host": "127.0.0.1",

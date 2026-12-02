@@ -327,6 +327,17 @@
     }
     document.getElementById("feed-status-detail").textContent = `${fs.detail} · Server time: ${data.server_time_formatted}`;
 
+    // Show browser import controls when enabled
+    const toggleBtn = document.getElementById("btn-toggle-import");
+    const sbImportBtn = document.getElementById("btn-sidebar-import");
+    if (data.allow_browser_import) {
+      toggleBtn.classList.remove("hidden");
+      sbImportBtn.classList.remove("hidden");
+    } else {
+      toggleBtn.classList.add("hidden");
+      sbImportBtn.classList.add("hidden");
+    }
+
     // Sidebar collector quick stats
     const col = data.health.collector;
     document.getElementById("sb-global-events").textContent = formatNumber(col.total_valid_events);
@@ -342,7 +353,9 @@
     document.getElementById("sb-files-count").textContent = `${sb.total_items} file(s)`;
 
     const allBtn = document.getElementById("btn-all-files");
-    allBtn.textContent = `All files (${formatNumber(sb.all_files_events)} events · ${formatNumber(sb.all_files_incidents)} incidents)`;
+    const allEvTxt = sb.all_files_events === 1 ? "1 event" : `${formatNumber(sb.all_files_events)} events`;
+    const allIncTxt = sb.all_files_incidents === 1 ? "1 incident" : `${formatNumber(sb.all_files_incidents)} incidents`;
+    allBtn.textContent = `All files (${allEvTxt} · ${allIncTxt})`;
     allBtn.className = state.selected_file === null ? "file-btn file-btn-active" : "file-btn";
 
     const fPag = document.getElementById("file-pagination");
@@ -433,6 +446,7 @@
         const x = ov.timeline.map((r) => r.bucket_time);
         const yEv = ov.timeline.map((r) => r.event_count);
         const yInc = ov.timeline.map((r) => r.incident_count);
+        const maxInc = Math.max(1, ...yInc);
         Plotly.react(
           tlDiv,
           [
@@ -441,7 +455,7 @@
               x,
               y: yEv,
               name: "Checked Events",
-              marker: { color: "#38bdf8", opacity: 0.78 },
+              marker: { color: "#38bdf8", opacity: 0.85, line: { color: "#0284c7", width: 1 } },
               yaxis: "y",
             },
             {
@@ -450,25 +464,27 @@
               x,
               y: yInc,
               name: "Flagged Incidents",
-              line: { color: "#ef4444", width: 3 },
-              marker: { color: "#ef4444", size: 9, symbol: "diamond" },
+              line: { color: "#f43f5e", width: 3 },
+              marker: { color: "#f43f5e", size: 9, symbol: "diamond" },
               yaxis: "y2",
             },
           ],
           {
             ...plotlyTheme,
             height: 300,
-            margin: { l: 55, r: 55, t: 35, b: 45 },
-            legend: { orientation: "h", x: 0, y: 1.14 },
+            bargap: 0.25,
+            margin: { l: 55, r: 55, t: 38, b: 48 },
+            legend: { orientation: "h", x: 0, y: 1.15 },
             hovermode: "x unified",
-            xaxis: { title: `Time (${data.timezone})`, gridcolor: "#1e293b" },
-            yaxis: { title: "Checked Events", rangemode: "tozero", gridcolor: "#1e293b" },
+            xaxis: { title: `Time (${data.timezone})`, gridcolor: "rgba(148,163,184,0.12)" },
+            yaxis: { title: "Checked Events", rangemode: "tozero", gridcolor: "rgba(148,163,184,0.12)" },
             yaxis2: {
               title: "Flagged Incidents",
               overlaying: "y",
               side: "right",
               rangemode: "tozero",
-              dtick: 1,
+              range: [0, maxInc + 0.3],
+              dtick: maxInc <= 8 ? 1 : undefined,
               showgrid: false,
             },
           },
@@ -987,6 +1003,18 @@
 
   let streamInitialized = false;
   let serverlessPollTimer = null;
+  let selectedUploadFiles = [];
+  let importedBatches = [];
+  let expectedImportedNames = new Set();
+  let syncingServerless = false;
+
+  function queryParamsObj() {
+    const obj = {};
+    for (const [k, v] of new URLSearchParams(buildApiQuery()).entries()) {
+      obj[k] = v;
+    }
+    return obj;
+  }
 
   function ensureLiveTransport(data) {
     if (streamInitialized) return;
@@ -1002,6 +1030,52 @@
     }
   }
 
+  async function syncServerlessImportsIfNeeded(data) {
+    if (
+      syncingServerless ||
+      !data ||
+      data.deployment_mode !== "serverless" ||
+      expectedImportedNames.size === 0
+    ) {
+      return false;
+    }
+    const present = new Set(data.all_source_files || []);
+    let missing = false;
+    for (const name of expectedImportedNames) {
+      if (!present.has(name)) {
+        missing = true;
+        break;
+      }
+    }
+    if (!missing) return false;
+
+    syncingServerless = true;
+    try {
+      let syncedSnapshot = null;
+      for (const batch of importedBatches) {
+        const res = await fetch("api/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            files: batch.files,
+            replace: batch.replace,
+            params: queryParamsObj(),
+          }),
+        });
+        if (res.ok) {
+          const payload = await res.json();
+          if (payload.snapshot) syncedSnapshot = payload.snapshot;
+        }
+      }
+      if (syncedSnapshot) {
+        renderAll(syncedSnapshot);
+      }
+      return true;
+    } finally {
+      syncingServerless = false;
+    }
+  }
+
   async function refreshSnapshot() {
     if (inFlight) {
       queuedRefresh = true;
@@ -1012,7 +1086,10 @@
       const res = await fetch(`api/snapshot?${buildApiQuery()}`, { cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      renderAll(data);
+      const resynced = await syncServerlessImportsIfNeeded(data);
+      if (!resynced) {
+        renderAll(data);
+      }
       ensureLiveTransport(data);
     } catch (err) {
       const badge = document.getElementById("feed-status-badge");
@@ -1245,6 +1322,187 @@
       state.evidence_page = 1;
       syncUrlParams();
       refreshSnapshot();
+    });
+
+    // Import Log Files controls
+    const importPanel = document.getElementById("import-panel");
+    const openImport = () => importPanel.classList.remove("hidden");
+    const closeImport = () => importPanel.classList.add("hidden");
+    document.getElementById("btn-toggle-import").addEventListener("click", () => {
+      importPanel.classList.toggle("hidden");
+    });
+    document.getElementById("btn-sidebar-import").addEventListener("click", () => {
+      openImport();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+    document.getElementById("btn-close-import").addEventListener("click", closeImport);
+
+    const fileInput = document.getElementById("import-file-input");
+    const dropzone = document.getElementById("import-dropzone");
+    const selLabel = document.getElementById("import-selected-label");
+
+    const setSelectedFiles = (fileList) => {
+      selectedUploadFiles = Array.from(fileList || []);
+      if (!selectedUploadFiles.length) {
+        selLabel.textContent = "No files selected yet (supports multiple files up to 6 MB)";
+      } else {
+        selLabel.textContent = `Ready to analyze: ${selectedUploadFiles.map((f) => f.name).join(", ")}`;
+      }
+    };
+
+    fileInput.addEventListener("change", (e) => setSelectedFiles(e.target.files));
+    dropzone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropzone.classList.add("drag-over");
+    });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("drag-over"));
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("drag-over");
+      if (e.dataTransfer && e.dataTransfer.files) {
+        setSelectedFiles(e.dataTransfer.files);
+      }
+    });
+
+    async function submitImport(filesPayload, replaceExisting) {
+      const msgEl = document.getElementById("import-status-msg");
+      msgEl.textContent = "Processing imported logs...";
+      try {
+        if (replaceExisting) {
+          state.selected_file = null;
+          state.selected_incident_id = null;
+          state.incident_page = 1;
+          state.file_page = 1;
+          importedBatches = [];
+          expectedImportedNames = new Set();
+        }
+
+        const res = await fetch("api/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            files: filesPayload,
+            replace: replaceExisting,
+            params: queryParamsObj(),
+          }),
+        });
+        const payload = await res.json();
+        if (!res.ok) {
+          msgEl.textContent = `Import failed: ${payload.error || res.statusText}`;
+          return;
+        }
+
+        // Track imported content for serverless container continuity
+        if (lastSnapshot && lastSnapshot.deployment_mode === "serverless") {
+          importedBatches.push({ files: filesPayload, replace: replaceExisting });
+          for (const m of payload.imported_files || []) {
+            expectedImportedNames.add(m.file_path);
+          }
+        }
+
+        // Auto-switch to "All time" if imported events fall outside current preset window
+        const snap = payload.snapshot;
+        let windowSwitched = false;
+        if (
+          payload.imported_events_in_db > 0 &&
+          state.time_range !== "All time" &&
+          snap &&
+          snap.overview &&
+          snap.overview.summary &&
+          snap.overview.summary.checked_events === 0
+        ) {
+          state.time_range = "All time";
+          document.getElementById("filter-time-range").value = "All time";
+          toggleCustomTimeRow();
+          windowSwitched = true;
+        }
+
+        const st = payload.stats || {};
+        const names = (payload.imported_files || []).map((f) => f.file_path).join(", ");
+        msgEl.textContent =
+          `Imported ${names}: ${st.new_valid_events || 0} valid, ${st.new_incidents || 0} incident(s), ` +
+          `${st.new_malformed || 0} invalid, ${st.new_duplicates || 0} duplicate(s).` +
+          (windowSwitched ? " Switched window to 'All time' to show imported timestamps." : "");
+
+        syncUrlParams();
+        if (windowSwitched) {
+          await refreshSnapshot();
+        } else if (snap) {
+          renderAll(snap);
+        }
+      } catch (err) {
+        msgEl.textContent = `Import error: ${err.message || err}`;
+      }
+    }
+
+    document.getElementById("btn-run-import").addEventListener("click", async () => {
+      const mode = document.getElementById("import-mode-select").value;
+      const replaceExisting = !!document.getElementById("import-replace-chk").checked;
+      const pasteText = document.getElementById("import-paste-text").value;
+      const pasteName = document.getElementById("import-paste-name").value.trim() || "pasted-events.jsonl";
+
+      const filesPayload = [];
+      for (const f of selectedUploadFiles) {
+        const text = await f.text();
+        filesPayload.push({ name: f.name, content: text, mode });
+      }
+      if (pasteText.trim()) {
+        filesPayload.push({ name: pasteName, content: pasteText, mode });
+      }
+      if (!filesPayload.length) {
+        document.getElementById("import-status-msg").textContent =
+          "Select one or more .jsonl/.json files or paste log content first.";
+        return;
+      }
+      await submitImport(filesPayload, replaceExisting);
+      fileInput.value = "";
+      setSelectedFiles([]);
+    });
+
+    document.getElementById("btn-load-sample-array").addEventListener("click", async () => {
+      const nowMs = Date.now();
+      const iso = (offsetSec) => new Date(nowMs - offsetSec * 1000).toISOString();
+      const sampleArr = [
+        { event_id: `arr-ok-1-${nowMs}`, timestamp: iso(45), source_ip: "192.0.2.15", source_location: "Simulated: Bengaluru, IN", destination_service: "partner-gateway.example.invalid", action: "api_access", outcome: "allowed" },
+        { event_id: `arr-ok-2-${nowMs}`, timestamp: iso(40), source_ip: "192.0.2.91", source_location: null, destination_service: "partner-gateway.example.invalid", action: "session_check", outcome: "allowed" },
+        { event_id: `arr-den-1-${nowMs}`, timestamp: iso(25), source_ip: "203.0.113.77", source_location: "Simulated: Chennai, IN", destination_service: "partner-gateway.example.invalid", action: "login", outcome: "denied" },
+        { event_id: `arr-den-2-${nowMs}`, timestamp: iso(20), source_ip: "203.0.113.77", source_location: "Simulated: Chennai, IN", destination_service: "partner-gateway.example.invalid", action: "login", outcome: "denied" },
+        { event_id: `arr-den-3-${nowMs}`, timestamp: iso(15), source_ip: "203.0.113.77", source_location: "Simulated: Chennai, IN", destination_service: "partner-gateway.example.invalid", action: "token_verify", outcome: "denied" },
+        { event_id: `arr-den-4-${nowMs}`, timestamp: iso(10), source_ip: "203.0.113.77", source_location: "Simulated: Chennai, IN", destination_service: "partner-gateway.example.invalid", action: "login", outcome: "denied" },
+        { event_id: `arr-den-5-${nowMs}`, timestamp: iso(5), source_ip: "203.0.113.77", source_location: "Simulated: Chennai, IN", destination_service: "partner-gateway.example.invalid", action: "api_access", outcome: "denied" },
+        { invalid_record: "missing_timestamp_and_outcome" }
+      ];
+      await submitImport(
+        [{ name: "sample-batch.json", content: JSON.stringify(sampleArr, null, 2), mode: "json_array" }],
+        false
+      );
+    });
+
+    document.getElementById("btn-reset-demo").addEventListener("click", async () => {
+      const msgEl = document.getElementById("import-status-msg");
+      msgEl.textContent = "Resetting workspace to 100-event synthetic demo...";
+      importedBatches = [];
+      expectedImportedNames = new Set();
+      state.selected_file = null;
+      state.selected_incident_id = null;
+      state.incident_page = 1;
+      state.file_page = 1;
+      state.time_range = "Last 15 minutes";
+      document.getElementById("filter-time-range").value = "Last 15 minutes";
+      toggleCustomTimeRow();
+      syncUrlParams();
+      const res = await fetch("api/demo/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ params: queryParamsObj() }),
+      });
+      const payload = await res.json();
+      if (res.ok && payload.snapshot) {
+        renderAll(payload.snapshot);
+        msgEl.textContent = "Workspace reset to 100-event synthetic demo (1 incident, 5 evidence records).";
+      } else {
+        msgEl.textContent = `Reset failed: ${payload.error || res.statusText}`;
+      }
     });
 
     // Close multi-pickers when clicking outside

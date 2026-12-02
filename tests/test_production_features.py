@@ -440,11 +440,15 @@ def test_dashboard_api_filters_heatmap_rules_pagination_xss_and_states(tmp_path:
     cu = LogCollector(cfg_unav)
     cu.poll_once()
     cu.close()
-    cu_snap = TestClient(create_app(cfg_unav)).get("/api/snapshot?time_range=Last+15+minutes").json()
+    unav_client = TestClient(create_app(cfg_unav))
+    cu_snap = unav_client.get("/api/snapshot?time_range=Last+15+minutes").json()
     assert cu_snap["empty_state"]["kind"] == "source_unavailable"
+    assert cu_snap["allow_browser_import"] is False
+    assert unav_client.post("/api/import", json={"files": [{"name": "a.jsonl", "content": "{}"}]}).status_code == 403
+    assert unav_client.post("/api/demo/reset", json={}).status_code == 403
 
 
-def test_vercel_serverless_entrypoint_and_gzip(tmp_path: Path, monkeypatch) -> None:
+def test_vercel_serverless_entrypoint_import_reset_and_gzip(tmp_path: Path, monkeypatch) -> None:
     import importlib
 
     monkeypatch.setenv("VERCEL", "1")
@@ -460,7 +464,8 @@ def test_vercel_serverless_entrypoint_and_gzip(tmp_path: Path, monkeypatch) -> N
     assert client.get("/").status_code == 200
     snap = client.get("/api/snapshot?time_range=Last+15+minutes").json()
     assert snap["deployment_mode"] == "serverless"
-    assert snap["feed_status"]["label"] == "Preview (Serverless)"
+    assert snap["allow_browser_import"] is True
+    assert snap["feed_status"]["label"] == "Cloud Server Active"
     assert snap["overview"]["summary"]["checked_events"] == 100
     assert snap["overview"]["summary"]["suspicious_incidents"] == 1
 
@@ -473,3 +478,57 @@ def test_vercel_serverless_entrypoint_and_gzip(tmp_path: Path, monkeypatch) -> N
     sse_res = client.get("/api/stream")
     assert sse_res.status_code == 200
     assert "event: update" in sse_res.text
+
+    # Import completed JSON array + JSONL with path traversal sanitization
+    now = datetime.now(timezone.utc)
+    arr_payload = [
+        {
+            "event_id": f"imp-arr-{i}",
+            "timestamp": (now - timedelta(seconds=10 - i)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "source_ip": "203.0.113.77",
+            "source_location": "Simulated: Chennai, IN",
+            "destination_service": "partner-api.example.invalid",
+            "action": "login",
+            "outcome": "denied",
+        }
+        for i in range(5)
+    ] + [{"bad": "record"}]
+    jsonl_payload = json.dumps(
+        {
+            "event_id": "imp-jsonl-1",
+            "timestamp": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "source_ip": "192.0.2.99",
+            "destination_service": "edge.example.invalid",
+            "action": "api_access",
+            "outcome": "allowed",
+        }
+    )
+
+    imp_res = client.post(
+        "/api/import",
+        json={
+            "files": [
+                {"name": "../../batch-import.json", "content": json.dumps(arr_payload), "mode": "auto"},
+                {"name": "extra-stream.jsonl", "content": jsonl_payload, "mode": "auto"},
+            ],
+            "replace": False,
+            "params": {"time_range": "Last 15 minutes"},
+        },
+    )
+    assert imp_res.status_code == 200
+    imp_data = imp_res.json()
+    assert imp_data["ok"] is True
+    assert imp_data["stats"]["new_valid_events"] == 6
+    assert imp_data["stats"]["new_incidents"] == 1
+    assert imp_data["stats"]["new_malformed"] == 1
+    assert "batch-import.json" in imp_data["snapshot"]["all_source_files"]
+    assert "extra-stream.jsonl" in imp_data["snapshot"]["all_source_files"]
+    assert imp_data["snapshot"]["overview"]["summary"]["checked_events"] == 106
+    assert imp_data["snapshot"]["overview"]["summary"]["suspicious_incidents"] == 2
+
+    # Reset back to clean 100-event synthetic demo
+    rst = client.post("/api/demo/reset", json={"params": {"time_range": "Last 15 minutes"}})
+    assert rst.status_code == 200
+    rst_snap = rst.json()["snapshot"]
+    assert rst_snap["overview"]["summary"]["checked_events"] == 100
+    assert rst_snap["overview"]["summary"]["suspicious_incidents"] == 1

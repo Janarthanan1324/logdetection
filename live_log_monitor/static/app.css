@@ -433,8 +433,8 @@ code {
 
 .filter-grid {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
-  gap: 0.65rem;
+  grid-template-columns: repeat(4, minmax(175px, 1fr));
+  gap: 0.75rem;
   align-items: end;
 }
 
@@ -521,11 +521,90 @@ code {
 .scope-strip {
   display: flex;
   flex-wrap: wrap;
-  gap: 1.1rem;
+  align-items: center;
+  gap: 0.85rem 1.25rem;
   font-size: 0.84rem;
   color: #cbd5e1;
   border-top: 1px solid var(--border);
-  padding-top: 0.55rem;
+  padding-top: 0.65rem;
+  line-height: 1.6;
+}
+
+.scope-strip code {
+  display: inline-block;
+  padding: 0.14rem 0.48rem;
+  vertical-align: middle;
+}
+
+/* Import Log Files Panel */
+.import-panel {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: linear-gradient(180deg, #131d31 0%, #0f172a 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.import-grid {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 0.9rem;
+  align-items: stretch;
+}
+
+.import-dropzone {
+  position: relative;
+  border: 2px dashed #3b82f6;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.75);
+  padding: 1.2rem 1rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  gap: 0.35rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.import-dropzone:hover,
+.import-dropzone.drag-over {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.import-file-input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.import-drop-title {
+  font-weight: 600;
+  font-size: 0.94rem;
+}
+
+.import-options {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.import-textarea {
+  font-family: var(--font-mono);
+  font-size: 0.81rem;
+  resize: vertical;
+  min-height: 76px;
+}
+
+.import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
 }
 
 /* State Banner */
@@ -900,7 +979,10 @@ code {
 
 @media (max-width: 1280px) {
   .filter-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .import-grid {
+    grid-template-columns: 1fr;
   }
   .detail-meta-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

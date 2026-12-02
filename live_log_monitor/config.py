@@ -148,6 +148,7 @@ class AppConfig:
     freshness_delayed_seconds: float = 12.0
     dashboard_base_path: str = ""
     trusted_proxy_headers: bool = False
+    allow_browser_import: bool = False
 
     def effective_sources(self) -> tuple[SourceConfig, ...]:
         """Return explicit sources or synthesize the default JSONL directory source."""
@@ -311,4 +312,5 @@ def load_config(config_path: str | Path | None = None) -> AppConfig:
         ),
         dashboard_base_path=base_path,
         trusted_proxy_headers=bool(dashboard_raw.get("trusted_proxy_headers", False)),
+        allow_browser_import=bool(dashboard_raw.get("allow_browser_import", False)),
     )

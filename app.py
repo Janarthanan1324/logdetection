@@ -16,7 +16,10 @@ from live_log_monitor.demo_source import DemoLogGenerator
 def _build_runtime_config() -> AppConfig:
     cfg = load_config()
     if os.environ.get("VERCEL"):
-        tmp_root = Path(os.environ.get("LLM_VERCEL_TMP_DIR", tempfile.gettempdir())) / "live_log_monitor"
+        tmp_root = (
+            Path(os.environ.get("LLM_VERCEL_TMP_DIR", tempfile.gettempdir()))
+            / "live_log_monitor"
+        )
         log_dir = Path(os.environ.get("LLM_LOG_DIR", str(tmp_root / "logs")))
         db_path = Path(os.environ.get("LLM_DB_PATH", str(tmp_root / "monitor.db")))
         cfg = AppConfig(
@@ -41,12 +44,22 @@ def _build_runtime_config() -> AppConfig:
             rules=cfg.rules,
             sources=(
                 SourceConfig(
-                    source_id="vercel-synthetic-jsonl",
-                    name="Vercel Serverless Synthetic Preview (JSONL)",
+                    source_id="vercel-jsonl",
+                    name="Cloud JSONL Log Directory",
                     connector_type="json_directory",
                     input_mode="jsonl",
                     path=log_dir,
                     file_glob="*.jsonl",
+                    enabled=True,
+                ),
+                SourceConfig(
+                    source_id="vercel-json-arrays",
+                    name="Cloud Completed JSON Arrays",
+                    connector_type="json_directory",
+                    input_mode="json_array",
+                    path=log_dir,
+                    file_glob="*.json",
+                    partial_grace_seconds=0.5,
                     enabled=True,
                 ),
             ),
@@ -55,6 +68,7 @@ def _build_runtime_config() -> AppConfig:
             freshness_delayed_seconds=cfg.freshness_delayed_seconds,
             dashboard_base_path=cfg.dashboard_base_path,
             trusted_proxy_headers=cfg.trusted_proxy_headers,
+            allow_browser_import=True,
         )
         _ensure_ephemeral_preview_seeded(cfg)
     return cfg

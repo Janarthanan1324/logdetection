@@ -55,7 +55,8 @@
     "freshness_live_seconds": 3.0,
     "freshness_delayed_seconds": 12.0,
     "base_path": "/security-dashboard",
-    "trusted_proxy_headers": true
+    "trusted_proxy_headers": true,
+    "allow_browser_import": false
   },
   "demo_source": {
     "host": "127.0.0.1",
