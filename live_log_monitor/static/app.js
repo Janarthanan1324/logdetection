@@ -327,15 +327,22 @@
     }
     document.getElementById("feed-status-detail").textContent = `${fs.detail} · Server time: ${data.server_time_formatted}`;
 
-    // Show browser import controls when enabled
+    // Show browser import + 2-page demo controls when enabled
     const toggleBtn = document.getElementById("btn-toggle-import");
     const sbImportBtn = document.getElementById("btn-sidebar-import");
+    const demoPageBtn = document.getElementById("btn-demo-page");
+    const liveRunBtn = document.getElementById("btn-live-run-toggle");
     if (data.allow_browser_import) {
       toggleBtn.classList.remove("hidden");
       sbImportBtn.classList.remove("hidden");
+      demoPageBtn.classList.remove("hidden");
+      liveRunBtn.classList.remove("hidden");
+      syncLiveRunButtonUI();
     } else {
       toggleBtn.classList.add("hidden");
       sbImportBtn.classList.add("hidden");
+      demoPageBtn.classList.add("hidden");
+      liveRunBtn.classList.add("hidden");
     }
 
     // Sidebar collector quick stats
@@ -1001,12 +1008,107 @@
     }
   }
 
+  const LIVE_FLAG_KEY = "llm_live_running";
+  const LIVE_TICK_KEY = "llm_live_tick";
+  const LIVE_LOCK_KEY = "llm_live_last_tick_ms";
+  const bc = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("live_log_monitor") : null;
+
   let streamInitialized = false;
   let serverlessPollTimer = null;
+  let liveTickTimer = null;
+  let inLiveTick = false;
+  let demoWindowRef = null;
   let selectedUploadFiles = [];
-  let importedBatches = [];
+  let mergedImportedFiles = new Map();
+  let importReplaceMode = false;
   let expectedImportedNames = new Set();
   let syncingServerless = false;
+
+  function isLiveFeedRunning() {
+    return localStorage.getItem(LIVE_FLAG_KEY) === "1";
+  }
+
+  function syncLiveRunButtonUI() {
+    const btn = document.getElementById("btn-live-run-toggle");
+    if (!btn) return;
+    const active = isLiveFeedRunning();
+    btn.textContent = active ? "Stop Live" : "Live Run";
+    btn.className = active ? "btn btn-danger btn-sm" : "btn btn-success btn-sm";
+  }
+
+  function recordSyncedFiles(filesList, replace) {
+    if (!lastSnapshot || lastSnapshot.deployment_mode !== "serverless") return;
+    if (replace) {
+      mergedImportedFiles = new Map();
+      expectedImportedNames = new Set();
+      importReplaceMode = true;
+    }
+    for (const f of filesList || []) {
+      if (!f || !f.name) continue;
+      const fname = f.name;
+      expectedImportedNames.add(fname);
+      const prev = mergedImportedFiles.get(fname);
+      if (prev && f.mode !== "json_array") {
+        const sep = prev.content.endsWith("\n") ? "" : "\n";
+        prev.content += sep + (f.content || "");
+      } else {
+        mergedImportedFiles.set(fname, {
+          name: fname,
+          content: f.content || "",
+          mode: f.mode || "auto",
+        });
+      }
+    }
+  }
+
+  async function runLiveTickFromDashboard() {
+    if (!isLiveFeedRunning() || inLiveTick) return;
+    const nowMs = Date.now();
+    const lastLock = Number(localStorage.getItem(LIVE_LOCK_KEY) || "0");
+    if (nowMs - lastLock < 420) return;
+    localStorage.setItem(LIVE_LOCK_KEY, String(nowMs));
+
+    inLiveTick = true;
+    try {
+      const tickNum = Number(localStorage.getItem(LIVE_TICK_KEY) || "0") + 1;
+      localStorage.setItem(LIVE_TICK_KEY, String(tickNum));
+      const isBurst = tickNum % 16 === 0;
+      const res = await fetch("api/demo/tick", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tick: tickNum,
+          ordinary_count: 2,
+          burst: isBurst,
+          burst_idx: Math.floor(tickNum / 16),
+          params: queryParamsObj(),
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        recordSyncedFiles(data.files || [], false);
+        if (data.snapshot) renderAll(data.snapshot);
+        if (bc) {
+          bc.postMessage({ type: "live_tick", files: data.files || [], snapshot: data.snapshot });
+        }
+      }
+    } catch (_err) {
+    } finally {
+      inLiveTick = false;
+    }
+  }
+
+  function applyLiveTimerState() {
+    syncLiveRunButtonUI();
+    if (isLiveFeedRunning()) {
+      if (!liveTickTimer) {
+        liveTickTimer = setInterval(runLiveTickFromDashboard, 500);
+      }
+    } else if (liveTickTimer) {
+      clearInterval(liveTickTimer);
+      liveTickTimer = null;
+    }
+  }
 
   function queryParamsObj() {
     const obj = {};
@@ -1035,7 +1137,8 @@
       syncingServerless ||
       !data ||
       data.deployment_mode !== "serverless" ||
-      expectedImportedNames.size === 0
+      expectedImportedNames.size === 0 ||
+      mergedImportedFiles.size === 0
     ) {
       return false;
     }
@@ -1051,26 +1154,23 @@
 
     syncingServerless = true;
     try {
-      let syncedSnapshot = null;
-      for (const batch of importedBatches) {
-        const res = await fetch("api/import", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            files: batch.files,
-            replace: batch.replace,
-            params: queryParamsObj(),
-          }),
-        });
-        if (res.ok) {
-          const payload = await res.json();
-          if (payload.snapshot) syncedSnapshot = payload.snapshot;
+      const res = await fetch("api/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          files: Array.from(mergedImportedFiles.values()),
+          replace: importReplaceMode,
+          params: queryParamsObj(),
+        }),
+      });
+      if (res.ok) {
+        const payload = await res.json();
+        if (payload.snapshot) {
+          renderAll(payload.snapshot);
+          return true;
         }
       }
-      if (syncedSnapshot) {
-        renderAll(syncedSnapshot);
-      }
-      return true;
+      return false;
     } finally {
       syncingServerless = false;
     }
@@ -1394,10 +1494,12 @@
 
         // Track imported content for serverless container continuity
         if (lastSnapshot && lastSnapshot.deployment_mode === "serverless") {
-          importedBatches.push({ files: filesPayload, replace: replaceExisting });
-          for (const m of payload.imported_files || []) {
-            expectedImportedNames.add(m.file_path);
-          }
+          const mappedFiles = (payload.imported_files || []).map((m, idx) => ({
+            name: m.file_path,
+            content: filesPayload[idx] ? filesPayload[idx].content : "",
+            mode: m.input_mode,
+          }));
+          recordSyncedFiles(mappedFiles, replaceExisting);
         }
 
         // Auto-switch to "All time" if imported events fall outside current preset window
@@ -1481,7 +1583,10 @@
     document.getElementById("btn-reset-demo").addEventListener("click", async () => {
       const msgEl = document.getElementById("import-status-msg");
       msgEl.textContent = "Resetting workspace to 100-event synthetic demo...";
-      importedBatches = [];
+      localStorage.setItem(LIVE_FLAG_KEY, "0");
+      applyLiveTimerState();
+      mergedImportedFiles = new Map();
+      importReplaceMode = false;
       expectedImportedNames = new Set();
       state.selected_file = null;
       state.selected_incident_id = null;
@@ -1504,6 +1609,50 @@
         msgEl.textContent = `Reset failed: ${payload.error || res.statusText}`;
       }
     });
+
+    // 2-Page Demo Source navigation & direct Live Run toggle
+    document.getElementById("btn-demo-page").addEventListener("click", (e) => {
+      if (demoWindowRef && !demoWindowRef.closed) {
+        e.preventDefault();
+        demoWindowRef.focus();
+        return;
+      }
+      demoWindowRef = window.open("demo", "live_log_monitor_demo");
+      if (demoWindowRef) {
+        e.preventDefault();
+        demoWindowRef.focus();
+      }
+    });
+
+    document.getElementById("btn-live-run-toggle").addEventListener("click", () => {
+      const next = !isLiveFeedRunning();
+      localStorage.setItem(LIVE_FLAG_KEY, next ? "1" : "0");
+      applyLiveTimerState();
+      if (bc) bc.postMessage({ type: "live_state", running: next });
+      if (next) runLiveTickFromDashboard();
+    });
+
+    if (bc) {
+      bc.onmessage = (evt) => {
+        const msg = evt.data || {};
+        if (msg.type === "live_state") {
+          applyLiveTimerState();
+        } else if (msg.type === "live_tick" || msg.type === "demo_batch") {
+          recordSyncedFiles(msg.files || [], false);
+          refreshSnapshot();
+        } else if (msg.type === "demo_reset") {
+          mergedImportedFiles = new Map();
+          importReplaceMode = false;
+          expectedImportedNames = new Set();
+          refreshSnapshot();
+        }
+      };
+    }
+
+    window.addEventListener("storage", (e) => {
+      if (e.key === LIVE_FLAG_KEY) applyLiveTimerState();
+    });
+    applyLiveTimerState();
 
     // Close multi-pickers when clicking outside
     document.addEventListener("click", (e) => {

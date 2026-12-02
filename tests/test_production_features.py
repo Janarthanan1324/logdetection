@@ -532,3 +532,31 @@ def test_vercel_serverless_entrypoint_import_reset_and_gzip(tmp_path: Path, monk
     rst_snap = rst.json()["snapshot"]
     assert rst_snap["overview"]["summary"]["checked_events"] == 100
     assert rst_snap["overview"]["summary"]["suspicious_incidents"] == 1
+
+    # Verify Page 1 (/demo), demo.js, /api/demo/100, and /api/demo/tick (live run + burst)
+    demo_page_res = client.get("/demo")
+    assert demo_page_res.status_code == 200
+    assert "Run 100-event demo" in demo_page_res.text
+    assert client.get("/static/demo.js").status_code == 200
+
+    d100 = client.post("/api/demo/100", json={"params": {"time_range": "Last 15 minutes"}})
+    assert d100.status_code == 200
+    assert d100.json()["snapshot"]["overview"]["summary"]["checked_events"] == 200
+    assert d100.json()["snapshot"]["overview"]["summary"]["suspicious_incidents"] == 2
+
+    t_ord = client.post(
+        "/api/demo/tick",
+        json={"tick": 1, "ordinary_count": 3, "burst": False, "params": {"time_range": "Last 15 minutes"}},
+    )
+    assert t_ord.status_code == 200
+    assert t_ord.json()["emitted"] == 3
+    assert t_ord.json()["snapshot"]["overview"]["summary"]["checked_events"] == 203
+
+    t_burst = client.post(
+        "/api/demo/tick",
+        json={"tick": 16, "ordinary_count": 2, "burst": True, "burst_idx": 0, "params": {"time_range": "Last 15 minutes"}},
+    )
+    assert t_burst.status_code == 200
+    assert t_burst.json()["emitted"] == 5
+    assert t_burst.json()["snapshot"]["overview"]["summary"]["checked_events"] == 208
+    assert t_burst.json()["snapshot"]["overview"]["summary"]["suspicious_incidents"] == 3

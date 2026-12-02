@@ -234,43 +234,65 @@ class DemoLogGenerator:
         self.last_action_message = "Live feed stopped"
         return True
 
+    def emit_live_batch(
+        self,
+        *,
+        tick: int = 0,
+        ordinary_count: int = 1,
+        burst: bool = False,
+        burst_idx: int = 0,
+    ) -> tuple[dict[str, list[dict[str, Any]]], str]:
+        """Generate and append one live-feed batch (ordinary events or 5-denial burst)."""
+        now = datetime.now(timezone.utc)
+        if burst:
+            sip, sloc, dest, fname = LIVE_BURST_SCENARIOS[
+                burst_idx % len(LIVE_BURST_SCENARIOS)
+            ]
+            burst_events = []
+            for step in range(5):
+                ts = now - timedelta(seconds=(4 - step) * 0.4)
+                burst_events.append(
+                    build_synthetic_event(
+                        event_id=_new_event_id("evt-live-den"),
+                        timestamp_dt=ts,
+                        source_ip=sip,
+                        source_location=sloc,
+                        destination_service=dest,
+                        action=self._rng.choice(["login", "api_access", "token_verify"]),
+                        outcome="denied",
+                        omit_location_key=(sloc is None and step % 2 == 0),
+                    )
+                )
+            grouped = {fname: burst_events}
+            self._append_records(grouped)
+            msg = f"Live feed active — emitted 5-denial burst to {fname}"
+            self.last_action_message = msg
+            return grouped, msg
+
+        grouped_ord: dict[str, list[dict[str, Any]]] = {}
+        for step in range(max(1, ordinary_count)):
+            ts = now - timedelta(milliseconds=max(0, (ordinary_count - 1 - step) * 80))
+            fname, ev = self._generate_ordinary_event(ts, tick + step)
+            grouped_ord.setdefault(fname, []).append(ev)
+        self._append_records(grouped_ord)
+        msg = f"Live feed active — {self.total_emitted} synthetic events emitted"
+        self.last_action_message = msg
+        return grouped_ord, msg
+
     def _live_loop(self, rate: float) -> None:
         interval = 1.0 / rate
         tick = 0
         burst_idx = 0
         while not self._stop_event.is_set():
-            now = datetime.now(timezone.utc)
-            # Every 40 ordinary events (~10s at 4/s), emit 5 rapid denials over ~2s so reviewer sees live alerts
-            if tick > 0 and tick % 40 == 0:
-                sip, sloc, dest, fname = LIVE_BURST_SCENARIOS[
-                    burst_idx % len(LIVE_BURST_SCENARIOS)
-                ]
+            is_burst = tick > 0 and tick % 40 == 0
+            self.emit_live_batch(
+                tick=tick,
+                ordinary_count=1,
+                burst=is_burst,
+                burst_idx=burst_idx,
+            )
+            if is_burst:
                 burst_idx += 1
-                burst_events = []
-                for step in range(5):
-                    ts = now - timedelta(seconds=(4 - step) * 0.4)
-                    burst_events.append(
-                        build_synthetic_event(
-                            event_id=_new_event_id("evt-live-den"),
-                            timestamp_dt=ts,
-                            source_ip=sip,
-                            source_location=sloc,
-                            destination_service=dest,
-                            action=self._rng.choice(["login", "api_access", "token_verify"]),
-                            outcome="denied",
-                            omit_location_key=(sloc is None and step % 2 == 0),
-                        )
-                    )
-                self._append_records({fname: burst_events})
-                self.last_action_message = (
-                    f"Live feed active — emitted 5-denial burst to {fname}"
-                )
-            else:
-                fname, ev = self._generate_ordinary_event(now, tick)
-                self._append_records({fname: [ev]})
-                self.last_action_message = (
-                    f"Live feed active — {self.total_emitted} synthetic events emitted"
-                )
             tick += 1
             if self._stop_event.wait(interval):
                 break

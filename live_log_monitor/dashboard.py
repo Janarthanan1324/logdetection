@@ -600,17 +600,8 @@ def _ingest_browser_import(
     conn_chk = get_connection(config.db_path, readonly=True)
     try:
         before_ver = get_data_version(conn_chk)
-        health_before = get_collector_health(conn_chk)
     finally:
         conn_chk.close()
-
-    hb = health_before.get("last_heartbeat")
-    external_collector_active = (
-        not _is_serverless()
-        and str(health_before.get("status", "")).lower() == "running"
-        and hb is not None
-        and (utc_now_epoch() - float(hb)) <= 2.5
-    )
 
     imported_meta: list[dict[str, str]] = []
     written_names: list[str] = []
@@ -632,35 +623,7 @@ def _ingest_browser_import(
         written_names.append(safe_name)
         imported_meta.append({"file_path": safe_name, "input_mode": resolved_mode})
 
-    stats: dict[str, Any] = {}
-    if external_collector_active:
-        deadline = time.time() + 0.8
-        while time.time() < deadline:
-            c_poll = get_connection(config.db_path, readonly=True)
-            try:
-                cur_ver = get_data_version(c_poll)
-            finally:
-                c_poll.close()
-            if cur_ver[0] != before_ver[0] and cur_ver[6] == 0:
-                break
-            time.sleep(0.025)
-        c_after = get_connection(config.db_path, readonly=True)
-        try:
-            after_ver = get_data_version(c_after)
-        finally:
-            c_after.close()
-        stats = {
-            "new_valid_events": max(0, int(after_ver[1]) - int(before_ver[1])),
-            "new_incidents": max(0, int(after_ver[2]) - int(before_ver[2])),
-            "new_malformed": max(0, int(after_ver[3]) - int(before_ver[3])),
-            "new_duplicates": max(0, int(after_ver[4]) - int(before_ver[4])),
-        }
-    else:
-        col = LogCollector(config)
-        try:
-            stats = col.poll_once()
-        finally:
-            col.close()
+    stats = _sync_or_poll(config, before_ver)
 
     c_range = get_connection(config.db_path, readonly=True)
     try:
@@ -681,11 +644,8 @@ def _ingest_browser_import(
     }
 
 
-def _reset_demo_workspace(config: AppConfig) -> dict[str, Any]:
-    _clear_workspace_logs_and_db(config)
-    gen = DemoLogGenerator(config, seed=20261202)
-    gen_res = gen.run_100_event_demo(denial_count=5)
-
+def _sync_or_poll(config: AppConfig, before_ver: tuple[Any, ...]) -> dict[str, Any]:
+    """Wait briefly for active background collector, else run one in-process poll."""
     conn_chk = get_connection(config.db_path, readonly=True)
     try:
         health_before = get_collector_health(conn_chk)
@@ -701,23 +661,115 @@ def _reset_demo_workspace(config: AppConfig) -> dict[str, Any]:
     )
 
     if external_collector_active:
-        deadline = time.time() + 1.0
+        deadline = time.time() + 0.8
         while time.time() < deadline:
             c_poll = get_connection(config.db_path, readonly=True)
             try:
-                cnt = int(c_poll.execute("SELECT COUNT(*) FROM events").fetchone()[0])
+                cur_ver = get_data_version(c_poll)
             finally:
                 c_poll.close()
-            if cnt >= 100:
+            if cur_ver[0] != before_ver[0] and cur_ver[6] == 0:
                 break
             time.sleep(0.025)
-    else:
-        col = LogCollector(config)
+        c_after = get_connection(config.db_path, readonly=True)
         try:
-            col.poll_once()
+            after_ver = get_data_version(c_after)
         finally:
-            col.close()
+            c_after.close()
+        return {
+            "new_valid_events": max(0, int(after_ver[1]) - int(before_ver[1])),
+            "new_incidents": max(0, int(after_ver[2]) - int(before_ver[2])),
+            "new_malformed": max(0, int(after_ver[3]) - int(before_ver[3])),
+            "new_duplicates": max(0, int(after_ver[4]) - int(before_ver[4])),
+        }
+
+    col = LogCollector(config)
+    try:
+        return col.poll_once()
+    finally:
+        col.close()
+
+
+def _reset_demo_workspace(config: AppConfig) -> dict[str, Any]:
+    _clear_workspace_logs_and_db(config)
+    c_before = get_connection(config.db_path, readonly=True)
+    try:
+        before_ver = get_data_version(c_before)
+    finally:
+        c_before.close()
+    gen = DemoLogGenerator(config, seed=20261202)
+    gen_res = gen.run_100_event_demo(denial_count=5)
+    _sync_or_poll(config, before_ver)
     return gen_res
+
+
+def _run_demo_100_batch(config: AppConfig) -> dict[str, Any]:
+    c_before = get_connection(config.db_path, readonly=True)
+    try:
+        before_ver = get_data_version(c_before)
+    finally:
+        c_before.close()
+
+    pre_sizes: dict[str, int] = {}
+    if config.log_dir.exists():
+        for p in config.log_dir.glob("*.jsonl"):
+            pre_sizes[p.name] = p.stat().st_size
+
+    gen = DemoLogGenerator(config)
+    gen_res = gen.run_100_event_demo(denial_count=5)
+    _sync_or_poll(config, before_ver)
+
+    files_delta: list[dict[str, str]] = []
+    for fname in gen_res["files"]:
+        fp = config.log_dir / fname
+        if fp.exists():
+            start_pos = pre_sizes.get(fname, 0)
+            with fp.open("r", encoding="utf-8") as fh:
+                fh.seek(start_pos)
+                delta = fh.read()
+            if delta:
+                files_delta.append({"name": fname, "content": delta, "mode": "jsonl"})
+
+    return {"result": gen_res, "files": files_delta}
+
+
+def _run_demo_live_tick(
+    config: AppConfig,
+    *,
+    tick: int = 0,
+    ordinary_count: int = 2,
+    burst: bool = False,
+    burst_idx: int = 0,
+) -> dict[str, Any]:
+    c_before = get_connection(config.db_path, readonly=True)
+    try:
+        before_ver = get_data_version(c_before)
+    finally:
+        c_before.close()
+
+    gen = DemoLogGenerator(config)
+    grouped, msg = gen.emit_live_batch(
+        tick=tick,
+        ordinary_count=ordinary_count,
+        burst=burst,
+        burst_idx=burst_idx,
+    )
+    _sync_or_poll(config, before_ver)
+
+    files_delta = [
+        {
+            "name": fname,
+            "content": "".join(json.dumps(ev, separators=(",", ":")) + "\n" for ev in evs),
+            "mode": "jsonl",
+        }
+        for fname, evs in grouped.items()
+        if evs
+    ]
+    return {
+        "emitted": sum(len(v) for v in grouped.values()),
+        "files": files_delta,
+        "message": msg,
+    }
 
 
 def create_app(config: AppConfig | None = None) -> Starlette:
@@ -731,6 +783,12 @@ def create_app(config: AppConfig | None = None) -> Starlette:
             resp.headers[k] = v
         return resp
 
+    async def demo_page(_request: Request) -> Response:
+        resp = FileResponse(STATIC_DIR / "demo.html", media_type="text/html; charset=utf-8")
+        for k, v in _security_headers().items():
+            resp.headers[k] = v
+        return resp
+
     async def static_asset(request: Request) -> Response:
         name = str(request.path_params["asset"])
         if name == "plotly.min.js":
@@ -740,7 +798,7 @@ def create_app(config: AppConfig | None = None) -> Starlette:
             resp.headers["Cache-Control"] = "public, max-age=86400"
             resp.headers["X-Content-Type-Options"] = "nosniff"
             return resp
-        if name in ("app.css", "app.js"):
+        if name in ("app.css", "app.js", "demo.js"):
             target = STATIC_DIR / name
             media = "text/css; charset=utf-8" if name.endswith(".css") else "application/javascript; charset=utf-8"
             resp = FileResponse(target, media_type=media)
@@ -912,6 +970,66 @@ def create_app(config: AppConfig | None = None) -> Starlette:
             headers=_security_headers(),
         )
 
+    async def api_demo_100(request: Request) -> JSONResponse:
+        if not cfg.allow_browser_import:
+            return JSONResponse(
+                {"error": "Demo generator endpoint is disabled in this configuration."},
+                status_code=403,
+                headers=_security_headers(),
+            )
+        params: dict[str, str] = {}
+        try:
+            body = await request.json()
+            if isinstance(body, dict) and isinstance(body.get("params"), dict):
+                params = {str(k): str(v) for k, v in body["params"].items() if v is not None}
+        except Exception:
+            pass
+        auth_user = _extract_proxy_user(request, cfg)
+        res = await asyncio.to_thread(_run_demo_100_batch, cfg)
+        snapshot = await asyncio.to_thread(build_snapshot_payload, cfg, params, auth_user)
+        return JSONResponse(
+            {"ok": True, **res, "snapshot": snapshot},
+            headers=_security_headers(),
+        )
+
+    async def api_demo_tick(request: Request) -> JSONResponse:
+        if not cfg.allow_browser_import:
+            return JSONResponse(
+                {"error": "Live demo feed endpoint is disabled in this configuration."},
+                status_code=403,
+                headers=_security_headers(),
+            )
+        tick = 0
+        ordinary_count = 2
+        burst = False
+        burst_idx = 0
+        params: dict[str, str] = {}
+        try:
+            body = await request.json()
+            if isinstance(body, dict):
+                tick = max(0, int(body.get("tick", 0)))
+                ordinary_count = min(10, max(1, int(body.get("ordinary_count", 2))))
+                burst = bool(body.get("burst", False))
+                burst_idx = max(0, int(body.get("burst_idx", 0)))
+                if isinstance(body.get("params"), dict):
+                    params = {str(k): str(v) for k, v in body["params"].items() if v is not None}
+        except Exception:
+            pass
+        auth_user = _extract_proxy_user(request, cfg)
+        res = await asyncio.to_thread(
+            _run_demo_live_tick,
+            cfg,
+            tick=tick,
+            ordinary_count=ordinary_count,
+            burst=burst,
+            burst_idx=burst_idx,
+        )
+        snapshot = await asyncio.to_thread(build_snapshot_payload, cfg, params, auth_user)
+        return JSONResponse(
+            {"ok": True, **res, "snapshot": snapshot},
+            headers=_security_headers(),
+        )
+
     from starlette.responses import RedirectResponse
 
     async def redirect_prefix(_request: Request) -> Response:
@@ -920,6 +1038,7 @@ def create_app(config: AppConfig | None = None) -> Starlette:
     prefix = cfg.dashboard_base_path
     routes = [
         Route(f"{prefix}/" if prefix else "/", index, methods=["GET"]),
+        Route(f"{prefix}/demo", demo_page, methods=["GET"]),
         Route(f"{prefix}/static/{{asset:str}}", static_asset, methods=["GET"]),
         Route(f"{prefix}/healthz", healthz, methods=["GET"]),
         Route(f"{prefix}/api/snapshot", api_snapshot, methods=["GET"]),
@@ -927,6 +1046,8 @@ def create_app(config: AppConfig | None = None) -> Starlette:
         Route(f"{prefix}/api/stream", api_stream, methods=["GET"]),
         Route(f"{prefix}/api/import", api_import, methods=["POST"]),
         Route(f"{prefix}/api/demo/reset", api_demo_reset, methods=["POST"]),
+        Route(f"{prefix}/api/demo/100", api_demo_100, methods=["POST"]),
+        Route(f"{prefix}/api/demo/tick", api_demo_tick, methods=["POST"]),
     ]
     if prefix:
         routes.append(Route(prefix, redirect_prefix, methods=["GET"]))

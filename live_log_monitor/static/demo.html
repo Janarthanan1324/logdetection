@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Synthetic Demo Log Source — Live Log Monitor</title>
+  <link rel="stylesheet" href="static/app.css" />
+</head>
+<body>
+  <div class="demo-page-wrap">
+    <div class="card demo-container">
+      <div class="demo-header">
+        <div>
+          <h1 class="demo-title">Synthetic Demo Log Source</h1>
+          <p class="muted demo-subtitle">
+            Component 1 of <strong>Live Log Monitor</strong> — independent synthetic event generator
+            writing RFC 5737 documentation IPs, fictional <code>.example.invalid</code> hosts, and
+            explicit simulated / <code>Unknown</code> locations. No login is required.
+          </p>
+        </div>
+        <span id="demo-mode-pill" class="status-pill status-delayed">Connecting...</span>
+      </div>
+
+      <div class="demo-controls-grid">
+        <button type="button" id="btn-demo-100" class="btn btn-primary demo-btn">Run 100-event demo</button>
+        <button type="button" id="btn-live-start" class="btn btn-success demo-btn">Start live feed</button>
+        <button type="button" id="btn-live-stop" class="btn btn-danger demo-btn" disabled>Stop feed</button>
+        <a id="btn-open-dashboard" class="btn btn-accent demo-btn" href="./" target="live_log_monitor_dashboard" rel="opener">Open dashboard</a>
+      </div>
+
+      <div class="demo-status-box">
+        <div class="demo-status-row">
+          <span class="muted">Live Feed Status</span>
+          <span id="st-live-badge" class="status-pill status-disconnected">Stopped</span>
+        </div>
+        <div class="demo-status-row">
+          <span class="muted">Total Events in Layer</span>
+          <code id="st-total-events">0</code>
+        </div>
+        <div class="demo-status-row">
+          <span class="muted">Flagged Incidents Detected</span>
+          <code id="st-total-incidents">0</code>
+        </div>
+        <div class="demo-status-row">
+          <span class="muted">100-Event Demo Runs</span>
+          <code id="st-demo-runs">0</code>
+        </div>
+        <div class="demo-status-row">
+          <span class="muted">Target Log Directory</span>
+          <code id="st-log-dir">-</code>
+        </div>
+        <div class="demo-status-row">
+          <span class="muted">Last Action</span>
+          <code id="st-last-action">Ready</code>
+        </div>
+      </div>
+
+      <div class="demo-footer-actions">
+        <button type="button" id="btn-demo-reset" class="btn btn-secondary btn-sm">Reset Workspace to 100-Event Demo</button>
+        <span class="small muted">Changes stream automatically into the Security Dashboard tab.</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="static/demo.js"></script>
+</body>
+</html>
